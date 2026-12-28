@@ -56,8 +56,9 @@ const CHECK_MS = 1000
 const TEAMS = 'claude-agent-teams'
 
 const STATUS_ITEM = 'account'
-// shortcut: the key of a folder loaded in Orca; a catalog gives it another.
-const PLUGIN_KEY = 'local.swap-accounts'
+/** Orca hands over no key; an installed copy runs in plugins/<key>/<hash>/. */
+export const pluginKey = (url: string) =>
+  /\/plugins\/([^/]+)\/[0-9a-f]{64}\/src\/worker\.ts$/.exec(url)?.[1] ?? 'local.swap-accounts'
 
 /** An update can move the plugin's folder, so Orca's settings get a copy. */
 const wrapperOf = (agent: Agent) => join(STATE_DIR, 'bin', agent)
@@ -568,7 +569,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   void installWrappers().catch(logError)
 
   orca.commands.register('panel.open', async () => {
-    await orcaCli('plugin', 'open', PLUGIN_KEY)
+    await orcaCli('plugin', 'open', pluginKey(import.meta.url))
   })
   for (const agent of AGENTS) {
     for (const name of ['work', 'personal'] as const) {

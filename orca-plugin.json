@@ -3,6 +3,7 @@
   "id": "swap-accounts",
   "name": "Swap Accounts",
   "version": "0.1.0",
+  "license": "MIT",
   "description": "Opens and resumes Claude and Codex with the right account (cswap and xswap) and shows which one each session uses.",
   "engines": { "orca": ">=1.4.259" },
   "execution": "trusted-worker",
@@ -24,12 +25,6 @@
       { "id": "codex.work", "title": "Codex · Work", "when": "workspace" },
       { "id": "codex.personal", "title": "Codex · Personal", "when": "workspace" },
       { "id": "panel.open", "title": "Open Swap Accounts" }
-    ],
-    "keybindings": [
-      { "command": "claude.work", "key": "Mod+Alt+1", "when": "workspace" },
-      { "command": "claude.personal", "key": "Mod+Alt+2", "when": "workspace" },
-      { "command": "codex.work", "key": "Mod+Alt+3", "when": "workspace" },
-      { "command": "codex.personal", "key": "Mod+Alt+4", "when": "workspace" }
     ],
     "statusBarItems": [{ "id": "account", "text": "Swap Accounts", "command": "panel.open" }],
     "events": [{ "on": "agent.status.changed" }, { "on": "workspace.changed" }],

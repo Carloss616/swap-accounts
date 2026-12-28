@@ -317,6 +317,18 @@ test('a folder keeps an account for each CLI', async () => {
   })
 })
 
+test('opens its own panel, whether loaded from a folder, installed or a fork', async () => {
+  machine([], [])
+  const module = await import('./worker')
+  const installed = (key: string) => `file:///Users/ana/Library/Application%20Support/orca/plugins/${key}/${'a1'.repeat(32)}/src/worker.ts`
+  for (const key of ['ana.swap-accounts', 'fork.swap-accounts']) assert.equal(module.pluginKey(installed(key)), key)
+  assert.equal(module.pluginKey('file:///Users/ana/plugins/swap-accounts/src/worker.ts'), 'local.swap-accounts')
+  const worker = await mountWorker(module, { host: mockHost({ results: { 'workspace.list': workspaces, ...quiet } }) })
+  await worker.command('panel.open')
+  assert.match(readFileSync(join(root, 'orca.log'), 'utf8'), /^plugin open local\.swap-accounts --json$/m)
+  await worker.deactivate()
+})
+
 test('the status bar shows the account of the focused folder, and a command opens that account there', async () => {
   machine([], [])
   setState('folders', `${root}\n`)
