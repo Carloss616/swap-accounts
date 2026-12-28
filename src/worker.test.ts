@@ -1,0 +1,341 @@
+// Runs the worker itself, in a home of its own with stand-ins for its programs.
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { OrcaWorkerApi } from 'orca/worker'
+import { assert, hostError, mockHost, mountWorker, test } from 'orca/testing'
+
+const root = realpathSync(mkdtempSync(join(tmpdir(), 'swap-worker-')))
+process.on('exit', () => rmSync(root, { recursive: true, force: true }))
+mkdirSync(join(root, 'bin'))
+const STATE = join(root, '.config/swap-accounts')
+const stateFile = (name: string) => (existsSync(join(STATE, name)) ? readFileSync(join(STATE, name), 'utf8') : null)
+function setState(name: string, text: string): void {
+  mkdirSync(STATE, { recursive: true })
+  writeFileSync(join(STATE, name), text)
+}
+function program(name: string, body: string): string {
+  writeFileSync(join(root, 'bin', name), `#!/bin/sh\n${body}\n`)
+  chmodSync(join(root, 'bin', name), 0o755)
+  return join(root, 'bin', name)
+}
+process.env.HOME = root
+process.env.PATH = `${root}/bin:/usr/bin:/bin`
+process.env.ORCA_CLI_COMMAND = program('orca', `echo "$*" >>${root}/orca.log
+case $1 in mcp) cat ${root}/mcp.json ;; *) cat ${root}/agents.json ;; esac`)
+writeFileSync(join(root, 'mcp.json'), '{"result":{"servers":[]}}')
+const fetched = new Date().toISOString()
+const saved = { number: 1, email: 'me@work.example', organizationUuid: 'org-1', home: '/swap/1', loginExpiresAt: '2020-01-01T00:00:00Z' }
+program('codex', 'echo "      --no-daemon"')
+/** The default Claude login, as `cswap status --json` tells it. */
+const defaultLogin = (active: object | null) => writeFileSync(join(root, 'status.json'), JSON.stringify({ active }))
+defaultLogin({ email: 'me@home.example', managed: false })
+program('cswap', `echo "cswap $*" >>${root}/asked.log
+[ "$1" = status ] && { cat ${root}/status.json; exit; }
+echo '${JSON.stringify({ accounts: [{ ...saved, usageFetchedAt: fetched, usage: { spend: { pct: 12 } } }] })}'`)
+program('xswap', `echo "xswap $*" >>${root}/asked.log
+[ "$1" = usage ] || { echo '${JSON.stringify({ accounts: [saved] })}'; exit; }
+[ "$2" = 1 ] || exit 1
+echo '${JSON.stringify({ accounts: [{ ...saved, fetchedAt: fetched, usage: { windows: [{ scope: 'codex', usedPercent: 34 }] } }] })}'`)
+// Each process is a file with its name, its arguments and its environment.
+program('ps', `cd ${root}/ps
+case $* in *comm=*) for p in *; do echo "$p $(sed -n 1p $p)"; done; exit ;; esac
+for p in $(echo "$5" | tr , ' '); do echo "$p $(sed -n 2p $p) $([ "$1" = -Eww ] && sed -n 3p $p)"; done`)
+
+interface Row { kind: 'chat'; agent: string; state: string; title: string; paneKey: string; orcaSessionId: string; worktreeId: string }
+function machine(rows: Row[], processes: [name: string, args: string, env: string][]): void {
+  writeFileSync(join(root, 'agents.json'), JSON.stringify({ result: { agents: rows } }))
+  rmSync(join(root, 'ps'), { recursive: true, force: true })
+  mkdirSync(join(root, 'ps'))
+  processes.forEach((lines, n) => writeFileSync(join(root, 'ps', String(100 + n)), lines.join('\n')))
+}
+/** A chat's pane and its process's folder id, which differ in two digits. */
+const chatOf = (n: number) => ({
+  pane: `structured-agent-session-${n}:${String(n).repeat(8)}-aaaa-4aaa-8aaa-aaaaaaaaaaaa`,
+  folder: `ORCA_CHAT_SCRATCH_DIR=${root}/Application Support/chat-scratch/${String(n).repeat(8)}aaaa1aaa1aaaaaaaaaaaaaaa OTHER=x`
+})
+const row = (n: number, agent: string, title: string): Row => ({
+  kind: 'chat', agent, state: 'done', title, paneKey: chatOf(n).pane, orcaSessionId: `o${n}`, worktreeId: 'w1'
+})
+const workspaces = { workspaces: [{ id: 'w1', name: 'web', path: root, projectId: 'p1', kind: 'folder', branch: null, hostId: 'local' }], truncated: false }
+const quiet = { 'workspace.readContext': null, 'statusBar.update': { ok: true } }
+const now = { locale: 'en', workspaceId: null, refresh: true }
+
+test('lists a past session once, and a repeat takes no place in the list', async () => {
+  assert.equal(homedir(), root)
+  machine([], [])
+  const past = (n: number, title: string) => ({
+    sessionId: `s${n}`, agent: 'claude', title, workspaceId: 'w1', hostId: 'local', branch: null,
+    createdAt: null, updatedAt: 1000 - n, messageCount: 1, totalTokens: 0, running: false
+  })
+  const sessions = Array.from({ length: 10 }, (_, n) => [past(n, `new ${n}`), past(n, `old ${n}`)]).flat()
+  const host = mockHost({
+    results: {
+      'workspace.list': workspaces,
+      'agent.listSessions': { sessions, truncated: false },
+      ...quiet
+    }
+  })
+  const worker = await mountWorker(await import('./worker'), { host })
+  const recent = await worker.request('recent', { workspaceId: 'w1' })
+  assert.deepEqual(recent.map((s) => s.title), Array.from({ length: 8 }, (_, n) => `new ${n}`))
+  await worker.deactivate()
+})
+
+test('tells the account of each Codex chat, marks new ones and warns about a changed one', async () => {
+  machine(
+    [
+      row(1, 'codex', 'Work'), row(2, 'codex', 'Mine'), row(3, 'codex', 'Shared process'),
+      row(4, 'codex', 'Runs another account inside'), row(5, 'claude', 'Runs Codex inside'), row(6, 'codex', 'Reopened')
+    ],
+    [
+      ['codex', 'app-server', `CODEX_HOME=${root}/.codex ${chatOf(2).folder}`],
+      ['codex', 'app-server', `CODEX_HOME=/swap/1 ${chatOf(1).folder}`],
+      ['codex', 'app-server', 'CODEX_HOME=/swap/1 OTHER=x'],
+      ['codex', 'app-server', `CODEX_HOME=${root}/.codex ${chatOf(4).folder}`],
+      ['codex', 'exec', `CODEX_HOME=/swap/1 ${chatOf(4).folder}`],
+      ['codex', 'exec', `CODEX_HOME=/swap/1 ${chatOf(5).folder}`],
+      ['codex', 'app-server', `CODEX_HOME=/swap/1 ${chatOf(6).folder}`]
+    ]
+  )
+  setState('sessions', 'codex\tthread-6\tpersonal\n')
+  const host = mockHost({
+    storage: { titles: {} },
+    results: { 'workspace.list': workspaces, 'agent.listSessions': { sessions: [], truncated: false }, 'notifications.show': { delivered: true }, ...quiet }
+  })
+  const worker = await mountWorker(await import('./worker'), { host })
+  const status = (n: number, state: 'working' | 'done', sessionId?: string) =>
+    worker.emit('agent.status.changed', { workspaceId: 'w1', paneKey: chatOf(n).pane, state, receivedAt: n, ...(sessionId ? { sessionId } : {}) })
+  for (const n of [1, 2]) {
+    await status(n, 'working')
+    await status(n, 'done', `thread-${n}`)
+  }
+  await status(6, 'done', 'thread-6')
+  await worker.request('state', now)
+  const { open } = await worker.request('state', now)
+  assert.deepEqual(open.map((s) => s.account), ['1', 'personal', null, null, null, '1'])
+  assert.deepEqual(open.map((s) => s.expected), [null, null, null, null, null, 'personal'])
+  assert.equal(stateFile('sessions'), 'codex\tthread-6\tpersonal\ncodex\tthread-1\t1\ncodex\tthread-2\tpersonal\n')
+  const renames = readFileSync(join(root, 'orca.log'), 'utf8').split('\n').filter((line) => line.startsWith('chat rename'))
+  assert.deepEqual([...new Set(renames)], ['chat rename --session o1 --name [Work] Work --json'])
+  assert.equal(host.callsOf('notifications.show').length, 1)
+  await worker.deactivate()
+})
+
+test('reads why xswap has no usage although it fails', async () => {
+  const error = 'Codex access token expired or was rejected; run Codex for this account'
+  const failed = JSON.stringify({ accounts: [{ ...saved, fetchedAt: fetched, usage: null, error }] })
+  const before = readFileSync(join(root, 'bin/xswap'), 'utf8')
+  program('xswap', `[ "$1" = usage ] || { echo '${JSON.stringify({ accounts: [saved] })}'; exit; }
+[ "$2" = 1 ] || exit 1
+echo '${failed}'; exit 1`)
+  const host = mockHost({ results: { 'workspace.list': workspaces, ...quiet } })
+  const worker = await mountWorker(await import('./worker'), { host })
+  const { codex } = await worker.request('logins')
+  await worker.deactivate()
+  writeFileSync(join(root, 'bin/xswap'), before)
+  assert.deepEqual([codex.saved?.[0]?.noUsage, codex.saved?.[0]?.usage, codex.saved?.[0]?.signedOut], ['expired', [], false])
+  assert.equal(codex.personal.noUsage, null)
+})
+
+test('asks for usage once, and keeps no email', async () => {
+  writeFileSync(join(root, 'asked.log'), '')
+  const host = mockHost({ results: { 'workspace.list': workspaces, ...quiet } })
+  const worker = await mountWorker(await import('./worker'), { host })
+  const [first] = await Promise.all([worker.request('logins'), worker.request('logins')])
+  assert.deepEqual(await worker.request('logins'), first)
+  const { claude, codex } = first
+  assert.deepEqual([claude.saved?.[0]?.usage[0]?.percent, codex.saved?.[0]?.usage[0]?.percent], [12, 34])
+  assert.deepEqual([claude.saved?.[0]?.email, claude.personal.email], ['me@work.example', 'me@home.example'])
+  assert.deepEqual([claude.personal.usage, codex.personal.usage], [[], []])
+  const asked = readFileSync(join(root, 'asked.log'), 'utf8').split('\n').filter((line) => /list|usage/.test(line) && !/xswap list/.test(line))
+  assert.deepEqual(asked.sort(), ['cswap list --json', 'xswap usage --json', 'xswap usage 1 --json'])
+  const kept = [host.data(), worker.logs, worker.posts, host.calls, stateFile('sessions'), stateFile('folders')]
+  assert.ok(!/example|org-1/.test(JSON.stringify(kept)))
+  await worker.deactivate()
+})
+
+const ID = 'aaaaaaaa-0000-4000-8000-000000000001'
+const FLAG = '--dangerously-skip-permissions'
+type Worker = Awaited<ReturnType<typeof mountWorker>>
+/** The line Orca would type for a launch from any of its own buttons. */
+async function typed(worker: Worker, agent: string, command: string, workspaceId: string | null = `p1::${root}`) {
+  const event = { agent, workspaceId, workspaceKind: 'folder' as const, terminalId: 't1', command, env: {} }
+  const decision = await worker.hooks.fire('agent.launch.before', event)
+  if (decision.kind === 'deny') return `denied: ${decision.reason}`
+  const { env, command: line } = decision.event
+  return Object.keys(env).length ? `${JSON.stringify(env)} ${line}` : line
+}
+async function withWorker(body: (worker: Worker) => Promise<void>): Promise<void> {
+  machine([], [])
+  const worker = await mountWorker(await import('./worker'), { host: mockHost({ results: { 'workspace.list': workspaces, ...quiet } }) })
+  await body(worker)
+  await worker.deactivate()
+}
+
+/** The worker writes its wrappers in the background. */
+async function until(ready: () => boolean): Promise<void> {
+  for (let n = 0; n < 100 && !ready(); n++) await new Promise((done) => setTimeout(done, 20))
+}
+
+test('a clean machine: no folders, and a launch stays on the default login', async () => {
+  rmSync(STATE, { recursive: true, force: true })
+  await withWorker(async (worker) => {
+    assert.equal(await typed(worker, 'claude', `claude '${FLAG}'`), `claude ${FLAG};`)
+    assert.equal(await typed(worker, 'codex', 'codex'), 'codex')
+    assert.equal(await typed(worker, 'gemini', 'gemini'), 'gemini')
+    const state = await worker.request('state', now)
+    assert.deepEqual([state.folders, stateFile('folders'), stateFile('sessions')], [[], null, null])
+    await until(() => stateFile('bin/codex') !== null)
+    for (const agent of ['claude', 'codex'] as const) {
+      assert.equal(state.commands[agent], join(STATE, 'bin', agent))
+      assert.equal(stateFile(`bin/${agent}`), readFileSync(new URL(`../bin/${agent}`, import.meta.url), 'utf8'))
+      assert.equal(statSync(join(STATE, 'bin', agent)).mode & 0o777, 0o755)
+    }
+  })
+})
+
+test('refreshes the wrappers of an earlier version', async () => {
+  mkdirSync(join(STATE, 'bin'), { recursive: true })
+  writeFileSync(join(STATE, 'bin/claude'), 'old')
+  await withWorker(async (worker) => {
+    await until(() => stateFile('bin/claude') !== 'old')
+    assert.notEqual(stateFile('bin/claude'), 'old')
+  })
+})
+
+test("a launch in a folder with an account types that account's short line", async () => {
+  setState('folders', `${root}\n`)
+  setState('sessions', '')
+  await withWorker(async (worker) => {
+    assert.equal(await typed(worker, 'claude', `claude '${FLAG}'`), `cswap run 1 -- ${FLAG}`)
+    assert.equal(await typed(worker, 'codex', "codex '-c' 'a=true'"), 'xswap run 1 -- --no-daemon -c a=true')
+    // The owner's setting already names the wrapper.
+    assert.equal(await typed(worker, 'claude', `'${join(STATE, 'bin/claude')}' '${FLAG}'`), `cswap run 1 -- ${FLAG}`)
+    // Written behind the launch, which does not wait for it.
+    const connected = async () => (await worker.request('state', now)).connected
+    for (let n = 0; n < 50 && !(await connected()).claude; n++) await new Promise((done) => setTimeout(done, 20))
+    assert.deepEqual(await connected(), { claude: true, codex: false })
+    // A workspace just made is not listed yet; another machine's is not ours.
+    assert.equal(await typed(worker, 'claude', 'claude', `p9::${root}`), 'cswap run 1')
+    assert.equal(await typed(worker, 'claude', 'claude', 'ssh1'), 'claude')
+    assert.equal(await typed(worker, 'claude', 'claude', null), 'claude')
+  })
+})
+
+test('goes on with the account of the session, and records a new choice', async () => {
+  setState('folders', `${root}\t2\tpersonal\n`)
+  setState('sessions', `claude\t${ID}\t1\n`)
+  await withWorker(async (worker) => {
+    assert.equal(await typed(worker, 'claude', `claude --resume ${ID}`), `cswap run 1 -- --resume ${ID}`)
+    assert.equal(await typed(worker, 'claude', 'claude'), 'cswap run 2')
+    assert.equal(await typed(worker, 'codex', `codex resume ${ID}`), `codex resume ${ID}`)
+    assert.equal(stateFile('sessions'), `claude\t${ID}\t1\ncodex\t${ID}\tpersonal\n`)
+  })
+})
+
+test('uses the wrapper when the short line would lose something', async () => {
+  setState('folders', `${root}\n`)
+  const wrapper = `{"SWAP_ACCOUNT":"1"} ${join(STATE, 'bin/claude')}`
+  await withWorker(async (worker) => {
+    // `cswap run 1` would use the default login, which a later switch changes.
+    defaultLogin({ email: 'me@work.example', number: 1, managed: true })
+    assert.equal(await typed(worker, 'claude', 'claude'), wrapper)
+    writeFileSync(join(root, 'status.json'), 'not json')
+    assert.equal(await typed(worker, 'claude', 'claude'), wrapper)
+    defaultLogin(null)
+    assert.equal(await typed(worker, 'claude', 'claude'), 'cswap run 1')
+    // Orca adds its MCP servers only to a line that starts with the agent.
+    writeFileSync(join(root, 'mcp.json'), '{"result":{"servers":[{"name":"a"}]}}')
+    assert.equal(await typed(worker, 'claude', 'claude'), wrapper)
+    setState('folders', '')
+    assert.equal(await typed(worker, 'claude', 'claude'), 'claude')
+  })
+  writeFileSync(join(root, 'mcp.json'), '{"result":{"servers":[]}}')
+})
+
+test('opens nothing when it cannot choose the account of a folder that has one', async () => {
+  setState('folders', `${root}\n`)
+  await withWorker(async (worker) => {
+    assert.match(await typed(worker, 'claude', 'my-claude --x'), /^denied: Orca has another command/)
+    // The owner's own command names an account.
+    assert.equal(await typed(worker, 'claude', 'cswap run 2 -- --x'), 'cswap run 2 -- --x')
+    const teams = () => typed(worker, 'claude-agent-teams', 'orca claude-teams')
+    assert.match(await teams(), /^denied: Agent Teams cannot use/)
+    setState('folders', '')
+    assert.equal(await teams(), 'orca claude-teams')
+    assert.equal(await typed(worker, 'claude', 'my-claude --x'), 'my-claude --x')
+  })
+})
+
+test('when the plugin fails, nothing is launched, whatever the agent', async () => {
+  const failing = { default: (orca: OrcaWorkerApi) => void orca.hooks.on('agent.launch.before', () => Promise.reject(new Error('down'))) }
+  const worker = await mountWorker(failing, { host: mockHost() })
+  for (const agent of ['claude', 'codex', 'gemini']) assert.match(await typed(worker, agent, agent), /^denied: /)
+  await worker.deactivate()
+})
+
+test("an answer that comes too late opens nothing, says so in Orca's language and records nothing", async () => {
+  setState('sessions', `claude\t${ID}\t1\n`)
+  const late = () => new Promise((done) => setTimeout(done, 1900, workspaces))
+  const host = mockHost({ storage: { locale: 'es' }, results: { 'workspace.list': late, ...quiet } })
+  const worker = await mountWorker(await import('./worker'), { host })
+  const forced = `claude --resume ${ID}`
+  setState('folders', '')
+  const opened = worker.request('open', { agent: 'claude', account: 'personal', workspaceId: 'w1', sessionId: ID }).catch(() => null)
+  assert.match(await typed(worker, 'claude', forced), /^denied: Swap Accounts no supo a tiempo/)
+  await opened
+  assert.equal(stateFile('sessions'), `claude\t${ID}\t1\n`)
+  await worker.deactivate()
+})
+
+test('a resume that the hook never saw is not tried again as a copy', async () => {
+  const host = mockHost({
+    results: { 'workspace.list': workspaces, ...quiet, 'agent.launch': () => { throw hostError('launch_denied', 'the plugin failed') } }
+  })
+  const worker = await mountWorker(await import('./worker'), { host })
+  await assert.rejects(worker.request('open', { agent: 'claude', account: '1', workspaceId: 'w1', sessionId: ID }), /the plugin failed/)
+  assert.equal(host.callsOf('agent.launch').length, 1)
+  await worker.deactivate()
+})
+
+test('a folder keeps an account for each CLI', async () => {
+  setState('folders', '/a/api\n')
+  await withWorker(async (worker) => {
+    await worker.request('folders.add', { path: `${root}/` })
+    assert.equal(stateFile('folders'), `/a/api\n${root}\n`)
+    await worker.request('folders.set', { path: root, agent: 'codex', account: 'personal' })
+    assert.equal(stateFile('folders'), `/a/api\n${root}\t1\tpersonal\n`)
+    await worker.request('folders.remove', { path: root })
+    assert.equal(stateFile('folders'), '/a/api\n')
+    await assert.rejects(worker.request('folders.add', { path: '/no/such' }), /does not exist/)
+    // Where capitals do not matter, the folder is saved as the disk has it.
+    mkdirSync(join(root, 'Client'))
+    if (existsSync(join(root, 'client'))) await worker.request('folders.add', { path: `${root}/client` })
+    else await worker.request('folders.add', { path: `${root}/Client` })
+    assert.equal(stateFile('folders'), `/a/api\n${root}/Client\n`)
+  })
+})
+
+test('the status bar shows the account of the focused folder, and a command opens that account there', async () => {
+  machine([], [])
+  setState('folders', `${root}\n`)
+  const context = { workspaceId: 'w1', branch: 'main', displayName: 'web', terminals: [] }
+  const host = mockHost({
+    results: {
+      'workspace.list': workspaces,
+      ...quiet,
+      'workspace.readContext': context,
+      'agent.launch': { terminalId: 't1', agent: 'codex', workspaceId: 'w1' },
+      'terminal.close': { closed: true }
+    }
+  })
+  const worker = await mountWorker(await import('./worker'), { host })
+  await worker.emit('workspace.changed', { context })
+  await worker.request('state', { ...now, refresh: false, workspaceId: 'w1' })
+  assert.equal((host.callsOf('statusBar.update').at(-1) as { text: string }).text, '💼 Work')
+  // No hook ran in this test, so the worker closes what it cannot be sure of.
+  await assert.rejects(worker.command('codex.personal'), /could not be started with that account/)
+  assert.equal(host.callsOf('terminal.close').length, 1)
+  await worker.deactivate()
+})

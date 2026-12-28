@@ -1,0 +1,81 @@
+#!/bin/sh
+# Runs the real CLI with the account this folder or session belongs to.
+# Orca's per-agent command points here; bin/codex runs this file too.
+agent=${0##*/}
+here=$(cd "${0%/*}" && pwd -P)
+state=${SWAP_ACCOUNTS_DIR:-$HOME/.config/swap-accounts}
+
+# Orca may put this folder on PATH, which would make the script call itself.
+case ":$PATH:" in
+  *":$here:"*) PATH=$(printf %s ":$PATH:" | sed "s|:$here:|:|g; s|^:||; s|:\$||") ;;
+esac
+command -v "$agent" >/dev/null 2>&1 || PATH=$PATH:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin
+export PATH
+
+resumed= created= forked= prev=
+for arg; do
+  case $prev in
+    --resume | -r | resume) resumed=$arg ;;
+    fork) resumed=$arg forked=1 ;;
+    --session-id) created=$arg ;;
+  esac
+  case $arg in
+    --) break ;;
+    --resume=*) resumed=${arg#*=} ;;
+    --session-id=*) created=${arg#*=} ;;
+    --fork-session) forked=1 ;;
+  esac
+  prev=$arg
+done
+# `resume` also takes a flag such as --last, or words to search for.
+[ ${#resumed} -eq 36 ] || resumed=
+
+last_account() {
+  awk -F '\t' -v a="$agent" -v s="$1" '$1 == a && $2 == s { r = $3 } END { print r }' "$state/sessions" 2>/dev/null
+}
+
+# A line is a folder, or a folder with its Claude and its Codex account.
+folder_account() {
+  cwd=$(pwd -P)/ inner= found=
+  while IFS=$(printf '\t') read -r folder claude codex || [ -n "$folder" ]; do
+    folder=$(cd "$folder" 2>/dev/null && pwd -P) || continue
+    case $cwd in "$folder"/*) ;; *) continue ;; esac
+    [ ${#folder} -gt ${#inner} ] || continue
+    inner=$folder
+    case $agent in claude) found=${claude:-1} ;; *) found=${codex:-1} ;; esac
+  done <"$state/folders"
+  printf %s "$found"
+}
+
+account=$SWAP_ACCOUNT
+unset SWAP_ACCOUNT
+[ -n "$account" ] || [ -z "$resumed" ] || account=$(last_account "$resumed")
+[ -n "$account" ] || { [ -r "$state/folders" ] && account=$(folder_account); }
+: "${account:=personal}"
+
+# A fork is another session: the original keeps its account.
+[ -z "$forked" ] || resumed=
+session=${created:-$resumed}
+case $session in
+  '' | *[!0-9A-Za-z-]*) ;;
+  *) [ "$(last_account "$session")" = "$account" ] ||
+    { mkdir -p "$state" && printf '%s\t%s\t%s\n' "$agent" "$session" "$account" >>"$state/sessions"; } 2>/dev/null ;;
+esac
+
+if [ "$account" = personal ]; then
+  # A shell opened by a work session hands its login down in these.
+  case $CLAUDE_CONFIG_DIR in */.claude-swap-backup/sessions/*) unset CLAUDE_CONFIG_DIR ;; esac
+  case $CODEX_HOME in */codex-swap/accounts/*) unset CODEX_HOME ;; esac
+  exec "$agent" "$@"
+fi
+
+case $agent in claude) swap=cswap ;; *) swap=xswap ;; esac
+command -v $swap >/dev/null 2>&1 || PATH=$PATH:$HOME/.local/bin:/opt/homebrew/bin:$HOME/.cargo/bin
+command -v $swap >/dev/null 2>&1 || {
+  echo "swap-accounts: $swap is not installed, so account $account cannot start. Nothing was run." >&2
+  exit 127
+}
+[ $swap = xswap ] && exec xswap run "$account" -- "$@"
+# Unbuffered Python would print cswap's "Launching" line into stream-json.
+unset PYTHONUNBUFFERED
+exec cswap run "$account" --require-session -- "$@"

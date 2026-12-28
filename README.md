@@ -1,0 +1,80 @@
+# Swap Accounts
+
+An [Orca](https://orca.dev) plugin that opens and resumes Claude Code and Codex with the right account, and shows which one each session uses.
+
+It works with the accounts you saved in [cswap](https://pypi.org/project/claude-swap/) (Claude) and [xswap](https://github.com/maddada/codex-swap) (Codex). It never switches the global account and never reads a token.
+
+| Light | Dark |
+|---|---|
+| ![Panel, light theme](docs/panel-light.png) | ![Panel, dark theme](docs/panel-dark.png) |
+
+## Which account a session gets
+
+1. The one you pick in the panel.
+2. For a resumed session, the one it was last used with.
+3. The one of its folder, if the folder is in **Settings → Folders**. The innermost folder wins.
+4. The default login of the CLI, called Personal.
+
+If a saved account cannot start, you get an error. It never falls back to Personal.
+
+## Install
+
+Needs macOS, Orca 1.4.259 or later, and `cswap` or `xswap` for any account besides the default login. The panel offers to install the one that is missing.
+
+```sh
+orca plugin dev load <this folder>
+```
+
+Orca shows what the plugin may do and asks you to approve it. After a change to `orca-plugin.json` it asks again, and **until you approve, sessions open with the default login**.
+
+## Use
+
+- **Panel:** a card per account, with its usage. The button opens a session with it.
+- **Resume with another account:** past sessions of this workspace. A session that was a chat continues as a copy, in a terminal.
+- **Command palette:** Claude or Codex, Work or Personal (⌘⌥1 to ⌘⌥4).
+- **Orca's own buttons:** new terminals follow the folder without any setting.
+- **Title marks:** `[Work] Fix the login`, or another style. Names you typed are never changed.
+
+Orca tells plugins about new terminals only. For **chats, and sessions that Orca itself reopens**, paste the line shown in Settings → Chats and reopened sessions into Orca's Command field.
+
+| Settings | Resume with another account |
+|---|---|
+| ![Settings](docs/settings.png) | ![Past sessions](docs/resume.png) |
+
+## When the plugin is down
+
+Orca opens no agent in a terminal, of any kind, and the tab says that `local.swap-accounts` failed. This is on purpose: otherwise a work folder would open with the default login.
+
+Orca restarts the plugin by itself. After three failures in a row it stops trying: press **Restart** on Orca's Plugins page, or run `orca plugin restart local.swap-accounts`. To work without the plugin, disable it there; agents then open as if it were not installed.
+
+## Limits
+
+- Chats do not go through the plugin, so the block above does not reach them.
+- Codex's "Resume in New Chat" uses the folder's account, not the session's.
+- "Claude Agent Teams" cannot use a saved account, so it does not open in a folder that has one.
+- With MCP servers set in Orca, the line in the terminal is longer. Nothing else changes.
+- "Unidentified" means the running process does not tell its account.
+
+## Remove
+
+1. In Settings → Title marks, choose **No mark** for both.
+2. In Orca, Settings → Agents, reset the Command of Claude and Codex.
+3. Run `orca plugin dev unload <this folder>`.
+4. Delete `~/.config/swap-accounts`.
+
+## Change it
+
+[docs/how-it-works.md](docs/how-it-works.md) explains the parts and what Orca does around them.
+
+```sh
+npm install
+orca plugin types .
+npm run typecheck
+orca plugin test .
+orca plugin check .
+orca plugin validate .
+```
+
+## Credits
+
+The Claude and OpenAI logos come from [Lobe Icons](https://github.com/lobehub/lobe-icons) ([MIT](assets/LICENSE-lobe-icons.txt)), unchanged. They are trademarks of Anthropic and OpenAI, which do not sponsor or endorse this plugin.

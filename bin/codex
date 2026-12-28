@@ -1,0 +1,3 @@
+#!/bin/sh
+# Plugins cannot contain links, so this runs the same script under its own name.
+. "${0%/*}/claude"
