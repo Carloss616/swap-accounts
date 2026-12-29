@@ -9,13 +9,14 @@ const words = (child: Child): string => (typeof child === 'string' ? child : chi
 const plain = (child: Child) => words(child).replace(/\s+/g, ' ').trim()
 
 /** The page over a sample, as the worker and a person would use it. */
-async function using(name: keyof typeof samples, body: (page: Page) => Promise<void> | void, locale = 'en', answers: Record<string, (input: never) => unknown> = {}) {
+async function using(name: keyof typeof samples, body: (page: Page) => Promise<void> | void, locale = 'en', answers: Record<string, (input: never) => unknown> = {}, context?: () => Promise<{ workspaceId: string } | null>) {
   const { state, logins } = samples[name]
   const asked: Request[] = []
   const focused: string[][] = []
   const timers: (() => void)[] = []
   const opened: string[] = []
   let changed = () => {}
+  let moved: (event: object) => void = () => {}
   const { setInterval } = globalThis
   const replies: typeof answers = {
     state: () => structuredClone(state),
@@ -28,9 +29,9 @@ async function using(name: keyof typeof samples, body: (page: Page) => Promise<v
     document: { visibilityState: 'visible', addEventListener: () => null, documentElement: { classList: { contains: () => false } } },
     orca: {
       locale,
-      on: () => null,
+      on: (event: string, run: typeof moved) => void (event === 'workspace.changed' && (moved = run)),
       shell: { openExternal: async (url: string) => void opened.push(url) },
-      host: { call: async () => state.workspace && { workspaceId: state.workspace.id } },
+      host: { call: context ?? (async () => state.workspace && { workspaceId: state.workspace.id }) },
       plugin: {
         on: (_event: string, run: () => void) => (changed = run),
         request: async (request: string, input: never) => {
@@ -43,7 +44,7 @@ async function using(name: keyof typeof samples, body: (page: Page) => Promise<v
   const stop = connect((focus) => void (focus && focused.push(focus)))
   try {
     await settled()
-    await body(new Page(asked, focused, timers, opened, () => changed()))
+    await body(new Page(asked, focused, timers, opened, () => changed(), (workspaceId) => moved({ context: { workspaceId } })))
   } finally {
     stop()
     Object.assign(globalThis, { setInterval })
@@ -56,7 +57,8 @@ class Page {
     readonly focused: string[][],
     readonly timers: (() => void)[],
     readonly opened: string[],
-    readonly changed: () => void
+    readonly changed: () => void,
+    readonly move: (workspaceId: string) => void
   ) {}
   all(test: (node: Drawn) => boolean): Drawn[] {
     const found: Drawn[] = []
@@ -378,4 +380,24 @@ test('history can be kept apart, and then a session goes on only where it is', a
     'history.share': () => void (sharesHistory = false),
     recent: () => [{ ...recent[0]!, heldBy: ['personal'] }]
   })
+})
+
+test('an empty answer never hides the workspace that is open, and Refresh finds it', async () => {
+  const { state } = samples.work
+  const answers = { state: ({ workspaceId }: { workspaceId: string | null }) => ({ ...structuredClone(state), workspace: workspaceId ? state.workspace : null }) }
+  let answer: (context: null) => void = () => {}
+  await using('work', async (page) => {
+    page.move('w1')
+    await settled()
+    answer(null)
+    await settled()
+    assert.match(page.text, /This folder/)
+  }, 'en', answers, () => new Promise((done) => (answer = done)))
+  let focused: { workspaceId: string } | null = null
+  await using('work', async (page) => {
+    assert.match(page.text, /Select a workspace/)
+    focused = { workspaceId: 'w1' }
+    await page.press('Refresh')
+    assert.match(page.text, /This folder/)
+  }, 'en', answers, async () => focused)
 })
