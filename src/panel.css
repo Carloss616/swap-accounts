@@ -266,6 +266,9 @@ section.card {
 .unready > svg {
   color: #c98a1b;
 }
+.unchecked > svg {
+  color: var(--orca-muted-foreground);
+}
 ol {
   display: grid;
   gap: 14px;

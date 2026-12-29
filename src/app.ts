@@ -172,7 +172,8 @@ const PATHS = {
   copy: 'M9 9h11v11H9zM5 15H4V4h11v1',
   check: 'M5 12.5 10 17 19 7',
   ready: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M8 12.3l2.8 2.7 5.2-5.7',
-  alert: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M12 7.5v5.5M12 16.4v.1',
+  unready: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M12 7.5v5.5M12 16.4v.1',
+  unchecked: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M9.6 9.6a2.4 2.4 0 1 1 3.4 2.2c-.7.3-1 .8-1 1.6M12 16.4v.1',
   refresh: 'M20 11a8 8 0 1 0-2.3 6.6M20 4v7h-7',
   folder: 'M3 6h6l2 2h10v11H3z',
   settings:
@@ -765,7 +766,7 @@ function settings(now: State): Child[] {
           key: agent,
           lead: plainLogo(agent),
           label: NAMES[agent],
-          value: h('span', { class: 'muted' }, now.connected[agent] ? t.ready : t.needsSetup),
+          value: h('span', { class: 'muted' }, setupOf(now, agent)[1]),
           to: { page: 'chats', agent }
         })
       )
@@ -959,22 +960,31 @@ function markPage(now: State, who: Who): Child[] {
   ]
 }
 
-function chatsPage(now: State, agent: Agent): Child[] {
+/** Until a terminal opens, nothing tells what Orca's Command field has. */
+function setupOf(now: State, agent: Agent): ['ready' | 'unready' | 'unchecked', string] {
   const t = text()
   const ready = now.connected[agent]
+  return ready === undefined ? ['unchecked', t.notChecked] : ready ? ['ready', t.ready] : ['unready', t.needsSetup]
+}
+
+function chatsPage(now: State, agent: Agent): Child[] {
+  const t = text()
+  const [setup, label] = setupOf(now, agent)
+  const name = NAMES[agent]
   const command = copyable(agent, 'chats', now.commands[agent])
   return [
-    h('p', { class: `line ${ready ? 'ready' : 'unready'}`, role: 'status' }, icon(ready ? 'ready' : 'alert'), h('strong', {}, ready ? t.ready : t.needsSetup)),
-    ...(ready
+    h('p', { class: `line ${setup}`, role: 'status' }, icon(setup), h('strong', {}, label)),
+    ...(setup === 'ready'
       ? [command]
       : [
+          h('p', {}, `${t.chatsSeen} ${setup === 'unready' ? t.checkAgain(name) : t.toCheck(name)}`),
           muted(t.chatsHelp),
           h(
             'ol',
             {},
-            h('li', {}, `${t.openIn} `, h('strong', {}, t.agentSettings(NAMES[agent]))),
+            h('li', {}, `${t.openIn} `, h('strong', {}, t.agentSettings(name))),
             h('li', {}, `${t.pasteIn} `, h('strong', {}, t.commandField), command),
-            h('li', {}, t.chatsSeen)
+            h('li', {}, t.openTerminal(name))
           )
         ])
   ]

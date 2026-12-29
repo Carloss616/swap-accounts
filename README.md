@@ -40,7 +40,7 @@ To update, run `orca plugin update carloss616.swap-accounts`.
 - **Orca's own buttons:** new terminals follow the folder without any setting.
 - **Title marks:** `[AL] Fix the login`, with the letters of the badge, or another style. Names you typed are never changed.
 
-Orca tells plugins about new terminals only. For **chats, and sessions that Orca itself reopens**, paste the line shown in Settings → Chats and reopened sessions into Orca's Command field.
+Orca tells plugins about new terminals only. For **chats, and sessions that Orca itself reopens**, paste the line shown in Settings → Chats and reopened sessions into Orca's Command field. The plugin sees that field only when a terminal opens, so it says **Not checked yet** until one does, then **Ready** or **Needs setup**. After pasting the line, open a new terminal of that agent.
 
 | An account | Folders | Resume with another account |
 |---|---|---|

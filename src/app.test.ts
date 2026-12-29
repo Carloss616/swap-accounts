@@ -15,6 +15,7 @@ async function using(name: keyof typeof samples, body: (page: Page) => Promise<v
   const focused: string[][] = []
   const timers: (() => void)[] = []
   const opened: string[] = []
+  let changed = () => {}
   const { setInterval } = globalThis
   const replies: typeof answers = {
     state: () => structuredClone(state),
@@ -31,7 +32,7 @@ async function using(name: keyof typeof samples, body: (page: Page) => Promise<v
       shell: { openExternal: async (url: string) => void opened.push(url) },
       host: { call: async () => state.workspace && { workspaceId: state.workspace.id } },
       plugin: {
-        on: () => null,
+        on: (_event: string, run: () => void) => (changed = run),
         request: async (request: string, input: never) => {
           if (!['state', 'logins', 'recent'].includes(request)) asked.push([request, input])
           return replies[request]?.(input) ?? null
@@ -42,7 +43,7 @@ async function using(name: keyof typeof samples, body: (page: Page) => Promise<v
   const stop = connect((focus) => void (focus && focused.push(focus)))
   try {
     await settled()
-    await body(new Page(asked, focused, timers, opened))
+    await body(new Page(asked, focused, timers, opened, () => changed()))
   } finally {
     stop()
     Object.assign(globalThis, { setInterval })
@@ -54,7 +55,8 @@ class Page {
     readonly asked: Request[],
     readonly focused: string[][],
     readonly timers: (() => void)[],
-    readonly opened: string[]
+    readonly opened: string[],
+    readonly changed: () => void
   ) {}
   all(test: (node: Drawn) => boolean): Drawn[] {
     const found: Drawn[] = []
@@ -276,12 +278,14 @@ test('a mark is chosen by its example, and own text is saved when applied', asyn
 test('says how to connect the chats, and when that is done', async () => {
   await using('work', async (page) => {
     await page.press('Settings')
-    await page.press(/^Codex/)
-    assert.match(page.text, /Needs setup .*open Settings → Agents → Codex .*Command .*\/Users\/ana\/\.config\/swap-accounts\/bin\/codex .*Open a new terminal/)
+    await page.press(/^Codex Not checked yet/)
+    assert.match(page.text, /Not checked yet .*Open a new Codex terminal to check it\. .*open Settings → Agents → Codex .*Command .*\/Users\/ana\/\.config\/swap-accounts\/bin\/codex .*Open a new Codex terminal\./)
     await page.press('Copy command')
     assert.deepEqual([page.asked, page.said], [[['copy', { agent: 'codex', what: 'chats' }]], 'Copied'])
     await page.press('‹ Settings')
     assert.equal(page.said, '')
+    await page.press(/^Claude Needs setup/)
+    assert.match(page.text, /Needs setup .*Already pasted it\? Open a new Claude terminal to check again\. .*open Settings → Agents → Claude/)
   })
   await using('connected', async (page) => {
     await page.press('Ajustes')
@@ -289,6 +293,18 @@ test('says how to connect the chats, and when that is done', async () => {
     assert.match(page.text, /Listo .*\/bin\/claude Copiar comando/)
     assert.equal(page.all((node) => node.tag === 'ol').length, 0)
   }, 'es-MX')
+})
+
+test('an open page says it is ready as soon as a terminal proves it', async () => {
+  let connected: object = {}
+  await using('work', async (page) => {
+    await page.press('Settings')
+    await page.press(/^Claude Not checked yet/)
+    connected = { claude: true }
+    page.changed()
+    await settled()
+    assert.match(page.text, /^‹ Settings \/ Claude +Ready /)
+  }, 'en', { state: () => ({ ...samples.work.state, connected }) })
 })
 
 test('resumes with the last account, or the other one', async () => {

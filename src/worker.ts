@@ -437,6 +437,16 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   /** In turn, or two launches at once would lose one of the answers. */
   let noting: Promise<unknown> = Promise.resolve()
+  function noteCommand(agent: Agent, own: boolean): void {
+    noting = noting
+      .then(async () => {
+        const was = await connected()
+        if (was[agent] === own) return
+        await orca.storage.set('ready', { ...was, [agent]: own })
+        orca.panels.post('changed', null)
+      })
+      .catch(logError)
+  }
 
   async function rewrite(
     event: LaunchEvent,
@@ -446,17 +456,14 @@ export default function activate(orca: OrcaWorkerApi): void {
     until: number
   ): Promise<LaunchEvent | string> {
     const command = parseCommand(event.command, agent)
+    const own = !!command && isWrapper(command.program, agent)
+    // Teams has a command of its own, not the agent's.
+    if (event.agent !== TEAMS) noteCommand(agent, own)
     const text = textFor(await locale())
     const folder = (await (await folderAccounts())(path))[agent]
     if (!command) {
       return !job && (folder === PERSONAL || picksAccount(event.command)) ? event : event.agent === TEAMS ? text.noTeams : text.otherCommand(agent)
     }
-    const own = isWrapper(command.program, agent)
-    noting = noting
-      .then(connected)
-      .then((was) => (was[agent] === own ? undefined : orca.storage.set('ready', { ...was, [agent]: own })))
-      .catch(logError)
-
     const { args } = withResume(command, agent, job?.resume)
     const session = resumedIn(args)
     const last = session && parseSessions(await readText(SESSIONS)).get(`${agent} ${session}`)

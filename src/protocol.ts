@@ -35,7 +35,7 @@ export interface State {
   marks: Marks
   /** What to paste in Orca's Command field. */
   commands: Record<Agent, string>
-  /** Whether the last launch had that command; nothing before the first one. */
+  /** Whether the last terminal had that command; nothing before the first one. */
   connected: Partial<Record<Agent, boolean>>
 }
 

@@ -54,6 +54,12 @@ Neither way touches the default login.
 - The wrapper also runs when the account is `cswap`'s default login too, because `cswap run` would follow a later switch, and when this cannot be checked within a second.
 - Orca waits 2 seconds. The hook refuses by itself after 1.7, so the person reads why. `"onError": "deny"` in the manifest covers a hook that throws, hangs or has no process. It blocks every agent, since only the hook knows which ones it handles.
 
+The hook also tells whether Orca's Command field has the wrapper, since nothing else does. Settings shows, for each agent:
+
+- **Not checked yet**: no terminal of that agent has opened.
+- **Ready**: the last one used the wrapper.
+- **Needs setup**: the last one did not.
+
 The hook does not run for chats, for terminals restored after a restart, or for "Resume in Worktree".
 
 ## Which account a session is on
@@ -78,6 +84,7 @@ Orca does not tell whether a person typed a title. For a terminal, the plugin cl
 - A session that a chat holds cannot start in a terminal by its id; it has to be forked.
 - A workspace's id in the hook is `<project>::<path>`, not the one `workspace.list` gives.
 - `orca plugin dev reload` does not restart the worker; unloading and loading does.
+- `orca plugin dev hook` runs the real hook: a bare `claude` or `codex` saves a false **Needs setup** in that Orca. Use it only in one made for tests.
 - Orca's panel components cannot draw letters over a logo, so the panel is an HTML page. Its own background is white in a dark theme unless the page sets one.
 - Status bar items take no image.
 - There is no button in the New tab (+) menu on purpose. A plugin gets one with `newFiles`, but it creates a real `untitled.<extension>` file in the project.

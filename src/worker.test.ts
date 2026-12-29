@@ -224,6 +224,28 @@ test("a launch in a folder with an account types that account's short line", asy
   })
 })
 
+test('tells the open panel when a terminal shows a change in the command', async () => {
+  setState('folders', '')
+  await withWorker(async (worker) => {
+    const wrapper = join(STATE, 'bin/claude')
+    const after = async (agent: string, command: string) => {
+      const before = worker.posts.length
+      await typed(worker, agent, command)
+      await settled()
+      const { connected } = await worker.request('state', { ...now, refresh: false })
+      return [connected.claude, worker.posts.length - before]
+    }
+    await worker.request('state', now)
+    assert.deepEqual(await after('gemini', 'gemini'), [undefined, 0])
+    assert.deepEqual(await after('claude', wrapper), [true, 1])
+    assert.deepEqual(await after('claude', wrapper), [true, 0])
+    assert.deepEqual(await after('claude-agent-teams', 'orca claude-teams'), [true, 0])
+    assert.deepEqual(await after('claude', 'my-claude --x'), [false, 1])
+    assert.deepEqual(await after('claude', wrapper), [true, 1])
+    assert.deepEqual(await after('claude', 'claude'), [false, 1])
+  })
+})
+
 test('goes on with the account of the session, and records a new choice', async () => {
   setState('folders', `${root}\t2\tpersonal\n`)
   setState('sessions', `claude\t${ID}\t1\n`)
