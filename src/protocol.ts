@@ -22,6 +22,8 @@ export interface RecentSession {
   workspaceId: string
   updatedAt: number
   last: Account | null
+  /** The accounts whose history has it; null when any can go on with it. */
+  heldBy: Account[] | null
   /** What "Resume" uses: the last account, else the folder's. */
   next: Account
 }
@@ -37,6 +39,10 @@ export interface State {
   commands: Record<Agent, string>
   /** Whether the last terminal had that command; nothing before the first one. */
   connected: Partial<Record<Agent, boolean>>
+  /** The CLIs the person does not use, which the panel leaves out. */
+  hidden: Agent[]
+  /** Whether cswap gives every account one history; null when it does not tell. */
+  sharesHistory: boolean | null
 }
 
 declare module 'orca' {
@@ -54,6 +60,9 @@ declare module 'orca' {
     /** For the identity the account uses, which another CLI can share. */
     'looks.set': { input: { agent: Agent; account: Account; change: Choice }; output: null }
     'marks.set': { input: Marks; output: null }
+    'agents.show': { input: { agent: Agent; shown: boolean }; output: null }
+    /** Changes cswap's own setting, so it holds outside Orca too. */
+    'history.share': { input: { shared: boolean }; output: null }
     /** Opens a terminal where the person signs in. */
     add: { input: { agent: Agent; workspaceId: string }; output: null }
     /** Copies what installs the swap tool, or what Orca's Command field takes. */

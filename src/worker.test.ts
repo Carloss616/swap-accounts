@@ -1,5 +1,5 @@
 // Runs the worker itself, in a home of its own with stand-ins for its programs.
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
@@ -445,4 +445,65 @@ test('copies a command to install a tool or to set up the chats, and opens no te
   }
   assert.equal(host.callsOf('terminal.create').length, 0)
   await worker.deactivate()
+})
+
+test('a CLI that is off is not asked for, listed or shown, and its folders keep it', async () => {
+  machine([], [])
+  setState('folders', `${root}\n`)
+  writeFileSync(join(root, 'asked.log'), '')
+  const past = (agent: string) => ({
+    sessionId: agent, agent, title: agent, workspaceId: 'w1', hostId: 'local', branch: null,
+    createdAt: null, updatedAt: 1, messageCount: 1, totalTokens: 0, running: false
+  })
+  const context = { workspaceId: 'w1', branch: 'main', displayName: 'web', terminals: [] }
+  const host = mockHost({
+    results: {
+      'workspace.list': workspaces, ...quiet, 'workspace.readContext': context,
+      'agent.listSessions': { sessions: [past('codex'), past('claude')], truncated: false }
+    }
+  })
+  const worker = await mountWorker(await import('./worker'), { host })
+  await worker.request('agents.show', { agent: 'codex', shown: false })
+  await worker.request('logins')
+  assert.equal(readFileSync(join(root, 'asked.log'), 'utf8').includes('xswap'), false)
+  assert.deepEqual((await worker.request('recent', { workspaceId: 'w1' })).map((s) => s.agent), ['claude'])
+  await worker.request('folders.set', { path: root, accounts: { codex: 'personal' } })
+  await settled()
+  // Codex differs there, which would show both.
+  assert.equal((host.callsOf('statusBar.update').at(-1) as { text: string }).text, 'WO · Work')
+  assert.equal(await typed(worker, 'codex', 'codex'), 'codex')
+  await worker.request('agents.show', { agent: 'codex', shown: true })
+  assert.deepEqual((await worker.request('state', now)).hidden, [])
+  await worker.deactivate()
+})
+
+test('tells whose history has a session once cswap keeps them apart', async () => {
+  machine([], [])
+  const cswap = readFileSync(join(root, 'bin/cswap'), 'utf8')
+  writeFileSync(join(root, 'shared'), 'true')
+  program('cswap', `[ "$1" = config ] || exit 1
+[ "$2" = set ] && { echo "$4" >${root}/shared; exit; }
+echo "{\\"key\\":\\"$3\\",\\"value\\":$(cat ${root}/shared)}"`)
+  const sessions = ['old', 'own', 'gone'].map((sessionId) => ({
+    sessionId, agent: 'claude', title: sessionId, workspaceId: 'w1', hostId: 'local', branch: null,
+    createdAt: null, updatedAt: 1, messageCount: 1, totalTokens: 0, running: false
+  }))
+  const profile = (name: string) => join(root, '.claude-swap-backup/sessions', name)
+  for (const dir of [join(root, '.claude/projects/p'), join(profile('1-a@b.example'), 'projects/p'), profile('2-c@d.example')]) mkdirSync(dir, { recursive: true })
+  writeFileSync(join(root, '.claude/projects/p/old.jsonl'), '')
+  writeFileSync(join(profile('1-a@b.example'), 'projects/p/own.jsonl'), '')
+  symlinkSync(join(root, '.claude/projects'), join(profile('2-c@d.example'), 'projects'))
+  const host = mockHost({ results: { 'workspace.list': workspaces, 'agent.listSessions': { sessions, truncated: false }, ...quiet } })
+  const worker = await mountWorker(await import('./worker'), { host })
+  const held = async () => (await worker.request('recent', { workspaceId: 'w1' })).map((s) => s.heldBy)
+  try {
+    assert.equal((await worker.request('state', now)).sharesHistory, true)
+    assert.deepEqual(await held(), [null, null, null])
+    await worker.request('history.share', { shared: false })
+    assert.equal((await worker.request('state', { ...now, refresh: false })).sharesHistory, false)
+    assert.deepEqual(await held(), [['personal'], ['1'], null])
+  } finally {
+    writeFileSync(join(root, 'bin/cswap'), cswap)
+    await worker.deactivate()
+  }
 })

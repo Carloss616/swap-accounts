@@ -50,7 +50,9 @@ const work: State = {
   looks: {},
   marks: DEFAULT_MARKS,
   commands,
-  connected: { claude: false }
+  connected: { claude: false },
+  hidden: [],
+  sharesHistory: true
 }
 const many: State = {
   ...work,
@@ -69,7 +71,7 @@ const changed: State['open'][number] = {
   key: 'b', title: 'Plan the trip', agent: 'claude', workspaceId: 'w2', terminalId: 't2', account: 'personal', expected: '1'
 }
 const past = (sessionId: string, title: string, agent: Agent, hours: number, last: Account | null): RecentSession => ({
-  sessionId, title, agent, workspaceId: 'w1', updatedAt: at - hours * HOUR, last, next: '1'
+  sessionId, title, agent, workspaceId: 'w1', updatedAt: at - hours * HOUR, last, heldBy: null, next: '1'
 })
 const recent = [past('s1', 'Migrate the billing job', 'claude', 1, '1'), past('s2', 'Old experiment', 'codex', 48, null)]
 

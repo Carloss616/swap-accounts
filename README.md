@@ -32,10 +32,12 @@ To update, run `orca plugin update carloss616.swap-accounts`.
 ## Use
 
 - **Panel:** the accounts of this folder in large, with their usage, and the others in a line each. Every one has a button that opens a session with it.
-- **Badge:** each account has a name, two letters or an icon, and a colour. Press an account to change them. Claude and Codex accounts with the same email share one badge, unless you separate them.
+- **Badge:** each account has a name, two letters or an icon, and a colour. Press any account, also this folder's, to change them. Claude and Codex accounts with the same email share one badge, unless you separate them.
 - **Folders:** in Settings, choose the account of each folder once for both CLIs, or one for each.
 - **Add account:** opens a terminal where you sign in. Your default login does not change.
 - **Resume with another account:** past sessions of this workspace. A session that was a chat continues as a copy, in a terminal.
+- **CLIs you use:** in Settings, turn off Claude or Codex and the panel and the status bar leave it out. New sessions of it still follow the folder.
+- **Claude history:** `cswap` links the prompts and conversations of every saved account to those of the default login, unless told otherwise. Settings shows that and turns it off, for work that must stay apart. A session then resumes only with an account whose history has it.
 - **Command palette:** Claude or Codex, Work or Personal.
 - **Orca's own buttons:** new terminals follow the folder without any setting.
 - **Title marks:** `[AL] Fix the login`, with the letters of the badge, or another style. Names you typed are never changed.
@@ -54,6 +56,7 @@ Orca restarts the plugin by itself. After three failures in a row it stops tryin
 
 ## Limits
 
+- The command palette still lists a CLI you turned off.
 - Chats do not go through the plugin, so the block above does not reach them.
 - Codex's "Resume in New Chat" uses the folder's account, not the session's.
 - "Claude Agent Teams" cannot use a saved account, so it does not open in a folder that has one.

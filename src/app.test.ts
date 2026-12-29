@@ -325,3 +325,57 @@ test('a warning about a session goes to it, and a failure is read out', async ()
   }, 'en', { focus: () => Promise.reject(new Error('tab closed')) })
   await using('noWorkspace', (page) => assert.match(page.text, /Select a workspace/))
 })
+
+test("this folder's account leads to its settings, and back to it", async () => {
+  await using('work', async (page) => {
+    await page.press(/Acme Labs, Claude, /)
+    assert.match(page.text, /^‹ Swap Accounts \/ Acme Labs .*Identity/)
+    await page.press('‹ Swap Accounts')
+    assert.deepEqual(page.focused.at(-1), ['to-account-claude-1', 'back'])
+  })
+})
+
+test('a CLI that is off leaves the panel, and the last one stays on', async () => {
+  let hidden: string[] = []
+  await using('work', async (page) => {
+    await page.press('Settings')
+    await page.press('Codex')
+    assert.deepEqual(page.asked, [['agents.show', { agent: 'codex', shown: false }]])
+    await page.press('Claude')
+    assert.equal(page.asked.length, 1)
+    await page.press(/^Folders/)
+    await page.press(/^web-app/)
+    await page.enter(page.all((node) => node.tag === 'select')[0]!, 'personal')
+    // The account Codex has there is kept.
+    assert.deepEqual(page.asked.at(-1), ['folders.set', { path: '/Users/ana/work/web-app', accounts: { claude: 'personal' } }])
+    await page.press('‹ Folders')
+    await page.press('‹ Settings')
+    await page.press('‹ Swap Accounts')
+    assert.equal(page.text.includes('Codex'), false)
+    await page.press('Add account')
+    assert.equal(page.text.includes('Codex'), false)
+  }, 'en', {
+    state: () => ({ ...structuredClone(samples.work.state), hidden }),
+    'agents.show': () => void (hidden = ['codex'])
+  })
+})
+
+test('history can be kept apart, and then a session goes on only where it is', async () => {
+  let sharesHistory = true
+  await using('work', async (page) => {
+    await page.press('Settings')
+    await page.press('Share history between accounts')
+    assert.deepEqual(page.asked, [['history.share', { shared: false }]])
+    assert.match(page.text, /keeps its own prompts/)
+    await page.press('‹ Swap Accounts')
+    await page.press(/^Resume with another account/)
+    assert.equal(page.buttons('With Personal').length, 1)
+    assert.match(page.text, /in the history of Personal\./)
+    await page.press('Resume (Acme Labs)')
+    assert.equal(page.asked.length, 1)
+  }, 'en', {
+    state: () => ({ ...structuredClone(samples.work.state), sharesHistory }),
+    'history.share': () => void (sharesHistory = false),
+    recent: () => [{ ...recent[0]!, heldBy: ['personal'] }]
+  })
+})
