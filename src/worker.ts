@@ -29,7 +29,7 @@ import {
   type AgentProcess,
   type Folder
 } from './accounts'
-import { badgeText, choose, lookOf, namesFrom, withColors, type Looks, type Named, type Names } from './identity'
+import { badgeText, choose, lookOf, namesFrom, withColors, type Look, type Looks, type Named, type Names } from './identity'
 import { installHelp, INSTALLERS } from './install'
 import { parseCommand, picksAccount, quote, resumedIn, shortLine, withResume, type Resume } from './launch'
 import { claudeLogins, codexLogins, NOT_INSTALLED, type AgentLogins, type Logins, type Row } from './logins'
@@ -179,6 +179,32 @@ const rowsOf = (answer: Row | null) => (Array.isArray(answer?.accounts) ? (answe
 const CODEX_ACCOUNTS = 'xswap list --json'
 const CLAUDE_LIST = 'cswap list --json'
 const CLAUDE_STATUS = 'cswap status --json'
+const SHARE_HISTORY = 'run.shareHistory'
+
+/** Null for a cswap without the setting. */
+async function readSharesHistory(): Promise<boolean | null> {
+  const value = (await reply(`cswap config get ${SHARE_HISTORY} --json`))?.value
+  return typeof value === 'boolean' ? value : null
+}
+
+/** The accounts with each Claude session in a history of their own. A linked
+ * one is the default login's, and cswap takes the link away at the next launch. */
+async function historiesOf(sessionIds: string[]): Promise<Map<string, Account[]>> {
+  const found = await shell(
+    `cd "$HOME" && for dir in .claude .claude-swap-backup/sessions/*; do
+  [ "$dir" != .claude ] && [ -L "$dir/projects" ] && continue
+  for id; do for file in "$dir"/projects/*/"$id".jsonl; do [ -e "$file" ] && echo "$id $dir"; done; done
+done; true`,
+    ...sessionIds
+  )
+  const holders = new Map<string, Account[]>()
+  for (const line of found.split('\n')) {
+    const [, id, dir] = /^(\S+) (.+)$/.exec(line) ?? []
+    const account = dir === '.claude' ? PERSONAL : /\/(\d+)-[^/]*$/.exec(dir ?? '')?.[1]
+    if (id && account) holders.set(id, [...new Set([...(holders.get(id) ?? []), account])])
+  }
+  return holders
+}
 
 async function agentProcesses(): Promise<AgentProcess[]> {
   const pids = agentPids(await shell('ps -Aww -o pid=,comm='))
@@ -234,6 +260,10 @@ export default function activate(orca: OrcaWorkerApi): void {
     return { text, look: (agent: Agent, account: Account) => lookOf(text, agent, account, known, chosen) }
   }
   const connected = async () => ((await orca.storage.get('ready')) ?? {}) as Partial<Record<Agent, boolean>>
+  const hidden = async () => ((await orca.storage.get('hidden')) ?? []) as Agent[]
+  /** Kept: cswap takes a moment to tell, and the panel asks often. */
+  let sharing: Promise<boolean | null> | undefined
+  const sharesHistory = (again = false) => (sharing = again || !sharing ? readSharesHistory() : sharing)
   const workspaces = async () => (await orca.host.call('workspace.list')).workspaces
   /** Each workspace's folder, which never moves; null on another machine. */
   const paths = new Map<string, string | null>()
@@ -598,8 +628,9 @@ export default function activate(orca: OrcaWorkerApi): void {
     saved: found.saved && found.saved.map((login) => ({ ...login, id: login.id && createHash('sha256').update(login.id).digest('hex').slice(0, 16) }))
   })
 
-  async function allLogins(): Promise<Logins> {
-    const [claude, codex] = (await Promise.all(AGENTS.map(logins))).map(withHash) as [AgentLogins, AgentLogins]
+  async function allLogins(without: Agent[] = []): Promise<Logins> {
+    const each = AGENTS.map((agent) => (without.includes(agent) ? NOT_INSTALLED : logins(agent)))
+    const [claude, codex] = (await Promise.all(each)).map(withHash) as [AgentLogins, AgentLogins]
     await changeLooks((was, chosen) => {
       const known = namesFrom({ claude, codex }, was)
       return { known, chosen: withColors(known, chosen) }
@@ -611,8 +642,9 @@ export default function activate(orca: OrcaWorkerApi): void {
     const focused = (await orca.host.call('workspace.readContext'))?.workspaceId
     const path = focused && (await pathOf(focused))
     if (!path) return void (await orca.host.call('statusBar.update', { id: STATUS_ITEM, visible: false }))
-    const [accounts, { text, look }] = await Promise.all([(await folderAccounts())(path), looksNow()])
-    const [claude, codex] = [look('claude', accounts.claude), look('codex', accounts.codex)]
+    const [accounts, { text, look }, without] = await Promise.all([(await folderAccounts())(path), looksNow(), hidden()])
+    const only = without.length ? AGENTS.find((agent) => !without.includes(agent)) : undefined
+    const [claude, codex] = (only ? [only, only] : AGENTS).map((agent) => look(agent, accounts[agent])) as [Look, Look]
     const same = claude.name === codex.name && badgeText(claude) === badgeText(codex)
     const both = same ? claude.name : `Claude ${claude.name} · Codex ${codex.name}`
     await orca.host.call('statusBar.update', {
@@ -650,14 +682,16 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
     if (refresh) await sync()
     else if (!latest || translated) void sync().catch(logError)
-    const [accountsFor, path, list, style, known, chosen, set] = await Promise.all([
+    const [accountsFor, path, list, style, known, chosen, set, without, shared] = await Promise.all([
       folderAccounts(),
       workspaceId ? pathOf(workspaceId) : null,
       folders(),
       marks(),
       names(),
       looks(),
-      connected()
+      connected(),
+      hidden(),
+      soon(sharesHistory(refresh), null)
     ])
     return {
       workspace:
@@ -670,28 +704,34 @@ export default function activate(orca: OrcaWorkerApi): void {
       looks: chosen,
       marks: style,
       commands: { claude: chatCommand('claude'), codex: chatCommand('codex') },
-      connected: set
+      connected: set,
+      hidden: without,
+      sharesHistory: shared
     }
   })
 
-  orca.panels.handle('logins', allLogins)
+  orca.panels.handle('logins', async () => allLogins(await hidden()))
 
   orca.panels.handle('recent', async ({ workspaceId }) => {
-    const [accountsFor, places, text, history] = await Promise.all([
+    const [accountsFor, places, text, without, shared, history] = await Promise.all([
       folderAccounts(),
       workspaces(),
       readText(SESSIONS),
+      hidden(),
+      sharesHistory(true),
       orca.host.call('agent.listSessions', { limit: 100, workspaceId })
     ])
     const last = parseSessions(text)
     const recent: RecentSession[] = []
     for (const { sessionId, agent, title, workspaceId: id, updatedAt, running } of firstOfEach(history.sessions)) {
       const path = places.find((w) => w.id === id)?.path
-      if (running || !isAgent(agent) || !id || !path || recent.length === 8) continue
+      if (running || !isAgent(agent) || without.includes(agent) || !id || !path || recent.length === 8) continue
       const used = last.get(`${agent} ${sessionId}`) ?? null
-      recent.push({ sessionId, agent, title, workspaceId: id, updatedAt, last: used, next: used ?? (await accountsFor(path))[agent] })
+      recent.push({ sessionId, agent, title, workspaceId: id, updatedAt, last: used, heldBy: null, next: used ?? (await accountsFor(path))[agent] })
     }
-    return recent
+    if (shared !== false) return recent
+    const holders = await historiesOf(recent.flatMap(({ agent, sessionId }) => (agent === 'claude' ? [sessionId] : [])))
+    return recent.map((session) => ({ ...session, heldBy: (session.agent === 'claude' && holders.get(session.sessionId)) || null }))
   })
 
   async function open({ agent, account, workspaceId, sessionId }: PluginRequestInput<'open'>): Promise<null> {
@@ -752,6 +792,19 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('marks.set', async (value) => {
     await orca.storage.set('marks', value)
     void sync().catch(logError)
+    return null
+  })
+
+  orca.panels.handle('agents.show', async ({ agent, shown }) => {
+    const others = (await hidden()).filter((other) => other !== agent)
+    await orca.storage.set('hidden', shown ? others : [agent])
+    void updateStatusBar()
+    return null
+  })
+
+  orca.panels.handle('history.share', async ({ shared }) => {
+    await shell(`exec cswap config set ${SHARE_HISTORY} ${shared === true}`)
+    await sharesHistory(true)
     return null
   })
 

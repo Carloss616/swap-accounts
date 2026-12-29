@@ -307,7 +307,7 @@ function page(view: View, now: State): Child[] {
     case 'resume':
       return resume(now)
     case 'add':
-      return addAccount()
+      return addAccount(now)
     case 'settings':
       return settings(now)
     case 'folders':
@@ -324,6 +324,9 @@ function page(view: View, now: State): Child[] {
       return chatsPage(now, view.agent)
   }
 }
+
+/** The CLIs the person uses; the others are left out everywhere. */
+const shownIn = (now: State): Agent[] => AGENTS.filter((agent) => !now.hidden.includes(agent))
 
 const folderName = (path: string) => path.split('/').at(-1) || path
 
@@ -351,7 +354,7 @@ function main(now: State): Child[] {
   const { workspace } = now
   if (!workspace) return [muted(t.noWorkspace)]
   const changed = now.open.filter((session) => session.account && session.expected)
-  const others = AGENTS.flatMap((agent) =>
+  const others = shownIn(now).flatMap((agent) =>
     accountsOf(savedOf(now, agent), ui.logins?.of[agent].personal.sameAs ?? null, workspace.accounts[agent])
       .slice(1)
       .map((account) => ({ agent, account, key: lookKey(agent, account, now.names, now.looks) }))
@@ -365,7 +368,7 @@ function main(now: State): Child[] {
       'section',
       { key: 'here' },
       h('h3', { class: 'cut' }, `${t.thisFolder} · ${workspace.folder}`),
-      h('div', { class: 'here' }, ...AGENTS.map((agent) => card(agent, workspace.accounts[agent], workspace.id)))
+      h('div', { class: 'here' }, ...shownIn(now).map((agent) => card(agent, workspace.accounts[agent], workspace.id)))
     ),
     others.length ? block(t.otherAccounts, ...others.map(({ agent, account }) => accountRow(agent, account, workspace.id))) : '',
     list('ul', { key: 'resume' }, resumeRow()),
@@ -391,7 +394,7 @@ const percentOf = (login: Login | undefined) => {
   return percent === null ? '' : h('span', { class: 'muted percent' }, `${percent}%`)
 }
 
-/** An account in large; on its own page the CLI names it, not the identity. */
+/** An account in large, which leads to its page; there the CLI names it. */
 function card(agent: Agent, account: Account, workspaceId: string | null, inPage = false): Child {
   const t = text()
   const look = lookAt(agent, account)
@@ -399,22 +402,35 @@ function card(agent: Agent, account: Account, workspaceId: string | null, inPage
   const number = account === PERSONAL ? null : `${SWAP[agent]} ${account}`
   const about = [number, login?.organization, login?.plan].filter(Boolean).join(' · ')
   const usesDefault = isDefault(agent, account) && !(inPage && account === PERSONAL && !login?.email)
+  const to: View = { page: 'account', agent, account }
+  const top = [
+    tile(agent, look, 'l'),
+    h(
+      'span',
+      { class: 'grow' },
+      h(
+        'span',
+        { class: 'line' },
+        h('strong', { class: 'grow cut' }, inPage ? NAMES[agent] : look.name),
+        inPage ? '' : h('span', { class: 'hidden' }, `, ${NAMES[agent]}, `),
+        percentOf(login)
+      ),
+      h('span', { class: 'muted cut' }, login?.email ?? (account === PERSONAL ? t.defaultLogin : (number ?? ''))),
+      inPage && about ? h('span', { class: 'muted cut' }, about) : '',
+      usesDefault && login?.email ? h('span', { class: 'muted cut' }, t.defaultLogin) : ''
+    )
+  ]
   return h(
     'article',
     { key: `${agent} ${account}`, class: 'card', 'aria-label': `${look.name}, ${NAMES[agent]}`, style: `--tint: ${COLORS[look.color]}` },
-    h(
-      'div',
-      { class: 'line' },
-      tile(agent, look, 'l'),
-      h(
-        'div',
-        { class: 'grow' },
-        h('div', { class: 'line' }, h('strong', { class: 'grow cut' }, inPage ? NAMES[agent] : look.name), percentOf(login)),
-        h('div', { class: 'muted cut' }, login?.email ?? (account === PERSONAL ? t.defaultLogin : (number ?? ''))),
-        inPage && about ? h('div', { class: 'muted cut' }, about) : '',
-        usesDefault && login?.email ? h('div', { class: 'muted cut' }, t.defaultLogin) : ''
-      )
-    ),
+    inPage
+      ? h('div', { class: 'line' }, ...top)
+      : h(
+          'button',
+          { type: 'button', class: 'row top', id: viewId(to), onclick: () => show(to) },
+          ...top,
+          h('span', { class: 'muted', 'aria-hidden': true }, '›')
+        ),
     ...(login?.usage ?? []).map((usage, _n, all) => usageBar(usage, t.usageOf(`${look.name}, ${NAMES[agent]}`), all.length === 1)),
     login?.at && isOld(login) ? muted(ago(login.at)) : '',
     ...warnings(agent, account, login),
@@ -565,7 +581,7 @@ function changedSession({ key, title, agent, account, expected, workspaceId, ter
 function accountPage(now: State, agent: Agent, account: Account): Child[] {
   const t = text()
   const pair = pairOf(agent, account, now.names)
-  const twins = !!pair.claude && !!pair.codex
+  const twins = !!pair.claude && !!pair.codex && !now.hidden.length
   const shared = twins && lookKey('codex', pair.codex!, now.names, now.looks) !== ownKey('codex', pair.codex!, now.names)
   const uses = AGENTS.filter((other) => (shared ? pair[other] : other === agent)).map((other) => ({ agent: other, account: pair[other]! }))
   const saved = lookAt(agent, account)
@@ -640,10 +656,11 @@ function setApart(now: State, account: Account, apart: boolean): void {
 /** Cuts what is typed without taking the space between two words. */
 const fit = (value: string, most: number) => (clip(value, most + 1) === clip(value, most) ? value : clip(value, most))
 
-function toggle(label: string, help: string, on: boolean, press: () => unknown): Child {
+function toggle(label: string, help: string, on: boolean, press: () => unknown, lead: Child = '', off = false): Child {
   return h(
     'button',
-    { type: 'button', class: 'row', role: 'switch', 'aria-checked': on, onclick: press },
+    { type: 'button', class: 'row', role: 'switch', 'aria-checked': on, 'aria-disabled': off, onclick: press },
+    lead,
     h('span', { class: 'grow' }, h('span', {}, label), help ? h('span', { class: 'muted small cut' }, help) : ''),
     h('span', { class: 'switch', 'aria-hidden': true })
   )
@@ -677,7 +694,7 @@ function choice<T extends string>(
   )
 }
 
-function addAccount(): Child[] {
+function addAccount(now: State): Child[] {
   const t = text()
   const { workspaceId, logins } = ui
   const start = (agent: Agent) =>
@@ -689,7 +706,7 @@ function addAccount(): Child[] {
     })
   return [
     workspaceId ? '' : muted(t.noWorkspace),
-    ...AGENTS.map((agent) => {
+    ...shownIn(now).map((agent) => {
       const missing = logins?.of[agent].installed === false
       return h(
         'section',
@@ -713,9 +730,10 @@ function resume(now: State): Child[] {
       'ul',
       { 'aria-label': t.resumeWith },
       ...recent.map((session) => {
-        const { agent, next, last } = session
+        const { agent, next, last, heldBy } = session
+        const holds = (account: Account) => !heldBy || heldBy.includes(account)
         const saved = savedOf(now, agent)
-        const others = [...new Set([...(saved.length ? saved : [FIRST]), PERSONAL])].filter((account) => account !== next)
+        const others = [...new Set([...(saved.length ? saved : [FIRST]), PERSONAL])].filter((account) => account !== next && holds(account))
         const go = (account: Account) => open(agent, account, session.workspaceId, session.sessionId)
         return h(
           'li',
@@ -726,10 +744,11 @@ function resume(now: State): Child[] {
             { class: 'grow' },
             h('div', { class: 'cut' }, session.title),
             h('div', { class: 'muted small' }, `${nameOf(agent, last)} · ${NAMES[agent]} · ${ago(session.updatedAt)}`),
+            holds(next) ? '' : h('div', { class: 'muted small' }, t.heldBy(heldBy!.map((account) => nameOf(agent, account)).join(', '))),
             h(
               'div',
               { class: 'buttons' },
-              button({ kind: 'small', off: cannotOpen(agent, next) }, () => go(next), t.resume(nameOf(agent, next))),
+              button({ kind: 'small', off: !holds(next) || cannotOpen(agent, next) }, () => go(next), t.resume(nameOf(agent, next))),
               ...others.map((other) =>
                 button({ kind: 'link', key: other, off: cannotOpen(agent, other) }, () => go(other), t.resumeOther(nameOf(agent, other)))
               )
@@ -738,7 +757,7 @@ function resume(now: State): Child[] {
         )
       })
     ),
-    muted(t.codexChats)
+    now.hidden.includes('codex') ? '' : muted(t.codexChats)
   ]
 }
 
@@ -759,9 +778,17 @@ function settings(now: State): Child[] {
         })
       )
     ),
+    h(
+      'section',
+      { key: 'clis', 'aria-label': t.clis },
+      h('h3', {}, t.clis),
+      list('div', {}, ...AGENTS.map((agent) => useToggle(now, agent))),
+      muted(t.clisHelp)
+    ),
+    now.sharesHistory === null || now.hidden.includes('claude') ? '' : history(now, now.sharesHistory),
     block(
       t.chats,
-      ...AGENTS.map((agent) =>
+      ...shownIn(now).map((agent) =>
         row({
           key: agent,
           lead: plainLogo(agent),
@@ -774,8 +801,45 @@ function settings(now: State): Child[] {
   ]
 }
 
+/** One always stays on: a panel without any would have nothing to show. */
+function useToggle(now: State, agent: Agent): Child {
+  const shown = !now.hidden.includes(agent)
+  const press = () => {
+    if (shown && shownIn(now).length === 1) return
+    ui.state = { ...now, hidden: shown ? [...now.hidden, agent] : now.hidden.filter((other) => other !== agent) }
+    // What is known leaves out a CLI that was off, so it is asked again.
+    ui.logins = null
+    redraw()
+    send(orca.plugin.request('agents.show', { agent, shown: !shown }).then(loadLogins))
+  }
+  return toggle(NAMES[agent], '', shown, press, plainLogo(agent), shown && shownIn(now).length === 1)
+}
+
+function history(now: State, shared: boolean): Child {
+  const t = text()
+  const press = () =>
+    act(async () => {
+      await orca.plugin.request('history.share', { shared: !shared })
+      ui.state = { ...ui.state!, sharesHistory: !shared }
+      ui.recent = null
+    })
+  return h(
+    'section',
+    { key: 'history', 'aria-label': t.history },
+    h('h3', {}, t.history),
+    list('div', {}, toggle(t.shareHistory, '', shared, press)),
+    muted(shared ? t.historyShared : t.historyApart),
+    muted(t.historyWhen)
+  )
+}
+
 /** The badges of a folder, and its account when both CLIs share one. */
 function folderBadges(now: State, accounts: Record<Agent, Account>): Child[] {
+  const [only, second] = shownIn(now)
+  if (only && !second) {
+    const look = lookAt(only, accounts[only])
+    return [tile(only, look, 's'), h('span', { class: 'muted cut' }, look.name)]
+  }
   const looks = AGENTS.map((agent) => lookAt(agent, accounts[agent]))
   const [claude, codex] = looks as [Look, Look]
   const names = `Claude ${claude.name}, Codex ${codex.name}`
@@ -861,7 +925,8 @@ function folderPage(now: State, path: string): Child[] {
     const { claude, codex } = pairOf('claude', account, now.names)
     return claude && codex && isOne(now, { claude, codex }) ? [{ claude, codex }] : []
   })
-  const one = isOne(now, folder) && ui.split !== path
+  const apart = now.hidden.length > 0
+  const one = !apart && isOne(now, folder) && ui.split !== path
   const join = () => {
     ui.split = one ? path : null
     if (!one && !isOne(now, folder)) set(both.find(({ claude }) => claude === folder.claude) ?? both.at(-1)!)
@@ -872,10 +937,10 @@ function folderPage(now: State, path: string): Child[] {
     list(
       'div',
       {},
-      toggle(t.oneAccount, '', one, join),
+      apart ? '' : toggle(t.oneAccount, '', one, join),
       ...(one
         ? [select(t.chooseAccount, folder.claude, both.map(({ claude }) => ({ agent: 'claude' as const, account: claude })), (claude) => set(both.find((pair) => pair.claude === claude)!))]
-        : AGENTS.map((agent) =>
+        : shownIn(now).map((agent) =>
             select(NAMES[agent], folder[agent], [...new Set([...savedOf(now, agent), folder[agent], PERSONAL])].map((account) => ({ agent, account })), (account) =>
               set({ [agent]: account })
             )

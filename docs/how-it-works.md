@@ -21,7 +21,7 @@ State lives in `~/.config/swap-accounts`:
 - `sessions`: agent, session and account per line. The last line of a session wins.
 - `bin/`: a copy of the wrapper, refreshed at each start, because the plugin's folder can move.
 
-Orca's storage for the plugin keeps the rest: the names, badges and colours, the title marks and the names of the tabs it marked.
+Orca's storage for the plugin keeps the rest: the names, badges and colours, the title marks, the names of the tabs it marked and the CLIs that are off.
 
 ## Badges
 
@@ -74,6 +74,15 @@ The hook does not run for chats, for terminals restored after a restart, or for 
 `cswap list`, `cswap status` and `xswap usage`, with `--json`, run only while the panel is visible and at most every 5 minutes each; `cswap` also right after its list of accounts changes. Emails and plans are shown but never stored or logged. Numbers, aliases, organization names and badge letters are kept, to name an account before the tools answer.
 
 `xswap usage` exits with 1 when an account fails, but its output says why.
+
+## Claude history
+
+The switch in Settings is `cswap`'s own `run.shareHistory`, so it also holds for a `cswap run` typed by hand.
+
+- While it is on, `projects` and `history.jsonl` in each profile are links to `~/.claude`.
+- Turning it off removes the links when the account opens its next session. A session open at that moment goes on in a new, partial file.
+- What was shared stays in `~/.claude`. Turning it on again merges each profile's history there.
+- While it is off, the worker looks for each past session's file in `~/.claude` and in the profiles, so the panel offers only the accounts that have it. It reads names, never contents.
 
 ## Titles
 
