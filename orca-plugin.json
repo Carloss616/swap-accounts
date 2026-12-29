@@ -2,9 +2,36 @@
   "manifestVersion": 2,
   "id": "swap-accounts",
   "name": "Swap Accounts",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "license": "MIT",
   "description": "Opens and resumes Claude and Codex with the right account (cswap and xswap) and shows which one each session uses.",
+  "icon": "images/icon.png",
+  "cover": {
+    "path": "images/cover.webp",
+    "alt": "Swap Accounts: Claude and Codex with the right account. The panel shows the accounts of a folder and their usage"
+  },
+  "screenshots": [
+    {
+      "path": "images/accounts.webp",
+      "alt": "The panel: this folder's Claude and Codex accounts with their usage and a button to open a session, then the other accounts"
+    },
+    {
+      "path": "images/badge.webp",
+      "alt": "The page of an account: its badge for Claude and Codex, and the fields for its name, letters or icon, and color"
+    },
+    {
+      "path": "images/folders.webp",
+      "alt": "The list of folders, each with the badges of its Claude and Codex accounts, and Personal for everything else"
+    },
+    {
+      "path": "images/resume.webp",
+      "alt": "Past sessions, each with a button to resume it and the other accounts to resume it with"
+    },
+    {
+      "path": "images/titles.webp",
+      "alt": "The styles for the mark in a tab title: letters, name, emoji, your own text or no mark"
+    }
+  ],
   "engines": { "orca": ">=1.4.259" },
   "execution": "trusted-worker",
   "pluginApi": 1,
