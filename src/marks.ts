@@ -1,19 +1,22 @@
-export const PRESETS = ['bracket', 'word', 'emoji', 'emojiWord', 'custom', 'none'] as const
+import { ICONS, badgeText, type Look } from './identity'
+
+export const PRESETS = ['letters', 'bracket', 'word', 'emoji', 'emojiWord', 'custom', 'none'] as const
 type Preset = (typeof PRESETS)[number]
 export type Style = { preset: Preset; custom: string }
 export type Who = 'work' | 'personal'
 export type Marks = Record<Who, Style>
 
-export const DEFAULT_MARKS: Marks = {
-  work: { preset: 'bracket', custom: '' },
-  personal: { preset: 'none', custom: '' }
-}
+const withDefaults = (preset: Preset): Marks => ({ work: { preset, custom: '' }, personal: { preset: 'none', custom: '' } })
+export const DEFAULT_MARKS = withDefaults('letters')
+/** The default of 0.1.0, for who already had it. */
+export const FIRST_MARKS = withDefaults('bracket')
 
-export const EMOJI = { work: '💼', personal: '🏠' }
+const EMOJI = { work: ICONS.work, personal: ICONS.home }
 
-/** `word` is the account's name. */
-export function markTitle(style: Style, who: Who, word: string, title: string): string {
+export function markTitle(style: Style, who: Who, look: Look, title: string): string {
+  const word = look.name
   const prefix = {
+    letters: look.icon ? badgeText(look) : `[${look.letters}]`,
     bracket: `[${word}]`,
     word: `${word} ·`,
     emoji: EMOJI[who],

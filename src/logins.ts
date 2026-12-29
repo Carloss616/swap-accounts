@@ -1,4 +1,5 @@
 import { PERSONAL, type Account, type Agent } from './accounts'
+import type { InstallHelp } from './install'
 
 const DAY = 86_400_000
 /** Usage older than this is shown with its age. */
@@ -27,19 +28,19 @@ export interface Login {
   endsAt: number | null
   /** The saved account that is the default login too. */
   sameAs: Account | null
+  /** Stays when the account's number changes; the worker hashes it. */
+  id: string | null
 }
 
 export interface AgentLogins {
   installed: boolean
+  /** How to get the tool, while it is missing. */
+  help?: InstallHelp
   /** The saved accounts, null when the swap tool did not answer. */
   saved: Login[] | null
   personal: Login
 }
 export type Logins = Record<Agent, AgentLogins>
-
-/** What is kept to name an account before the swap tools answer. */
-export type Named = { account: Account; alias: string | null }
-export type Names = Record<Agent, Named[]>
 
 /** One account of a `--json` reply from cswap or xswap. */
 export type Row = Record<string, unknown>
@@ -55,7 +56,8 @@ const blank = (account: Account): Login => ({
   noUsage: null,
   signedOut: false,
   endsAt: null,
-  sameAs: null
+  sameAs: null,
+  id: null
 })
 export const NOT_INSTALLED: AgentLogins = { installed: false, saved: null, personal: blank(PERSONAL) }
 
@@ -63,6 +65,9 @@ const record = (value: unknown): Row => (value && typeof value === 'object' ? (v
 const time = (value: unknown): number | null => (typeof value === 'string' && Date.parse(value)) || null
 const word = (value: unknown): string | null => (typeof value === 'string' && value.trim()) || null
 const number = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
+
+/** Null without both: an email alone could be guessed from its hash. */
+const idOf = (uuid: unknown, who: unknown) => (word(uuid) && word(who) ? `${uuid} ${who}` : null)
 
 /** None when its window has started again since: the new figure is unknown. */
 function figure(percent: unknown, resetsAt: unknown, seconds: number | null, now: number, spent: Usage['spent'] = null): Usage[] {
@@ -102,7 +107,8 @@ function claudeAccount(row: Row, now: number): Login {
     ),
     noUsage: claudeFailure(row),
     signedOut: ['relogin_required', 'no_credentials'].includes(String(row.usageStatus)),
-    endsAt: time(row.loginExpiresAt)
+    endsAt: time(row.loginExpiresAt),
+    id: idOf(row.organizationUuid, row.email)
   }
 }
 
@@ -110,7 +116,7 @@ function claudeAccount(row: Row, now: number): Login {
 export function claudeLogins(rows: readonly Row[] | null, status: Row | null, now: number): AgentLogins {
   const active = rows?.find((row) => row.active === true)
   const personal = active
-    ? { ...claudeAccount(active, now), account: PERSONAL, alias: null, sameAs: String(active.number) }
+    ? { ...claudeAccount(active, now), account: PERSONAL, alias: null, id: null, sameAs: String(active.number) }
     : { ...blank(PERSONAL), email: word(record(status?.active).email), signedOut: status?.active === null }
   return { installed: true, saved: rows && rows.map((row) => claudeAccount(row, now)), personal }
 }
@@ -131,7 +137,8 @@ function codexAccount(row: Row, used: Row | undefined, now: number): Login {
       used?.fetchedAt
     ),
     noUsage: !word(used?.error) ? null : /access token expired/.test(String(used?.error)) ? 'expired' : 'other',
-    signedOut: ['login_required', 'invalid_credentials'].includes(String(row.loginStatus))
+    signedOut: ['login_required', 'invalid_credentials'].includes(String(row.loginStatus)),
+    id: idOf(row.accountId, row.userId)
   }
 }
 
@@ -146,6 +153,7 @@ export function codexLogins(rows: readonly Row[] | null, used: readonly Row[], n
       ...codexAccount(main ?? {}, plain, now),
       account: PERSONAL,
       alias: null,
+      id: null,
       sameAs: main ? String(main.number) : null
     }
   }

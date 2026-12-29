@@ -19,7 +19,7 @@ If a saved account cannot start, you get an error. It never falls back to Person
 
 ## Install
 
-Needs macOS, Orca 1.4.259 or later, and `cswap` or `xswap` for any account besides the default login. The panel offers to install the one that is missing.
+Needs macOS, Orca 1.4.259 or later, and `cswap` or `xswap` for any account besides the default login. **Add account** in the panel shows the command to install the one that is missing.
 
 ```sh
 orca plugin install Carloss616/swap-accounts
@@ -31,17 +31,20 @@ To update, run `orca plugin update carloss616.swap-accounts`.
 
 ## Use
 
-- **Panel:** a card per account, with its usage. The button opens a session with it.
+- **Panel:** the accounts of this folder in large, with their usage, and the others in a line each. Every one has a button that opens a session with it.
+- **Badge:** each account has a name, two letters or an icon, and a colour. Press an account to change them. Claude and Codex accounts with the same email share one badge, unless you separate them.
+- **Folders:** in Settings, choose the account of each folder once for both CLIs, or one for each.
+- **Add account:** opens a terminal where you sign in. Your default login does not change.
 - **Resume with another account:** past sessions of this workspace. A session that was a chat continues as a copy, in a terminal.
 - **Command palette:** Claude or Codex, Work or Personal.
 - **Orca's own buttons:** new terminals follow the folder without any setting.
-- **Title marks:** `[Work] Fix the login`, or another style. Names you typed are never changed.
+- **Title marks:** `[AL] Fix the login`, with the letters of the badge, or another style. Names you typed are never changed.
 
 Orca tells plugins about new terminals only. For **chats, and sessions that Orca itself reopens**, paste the line shown in Settings → Chats and reopened sessions into Orca's Command field.
 
-| Settings | Resume with another account |
-|---|---|
-| ![Settings](docs/settings.png) | ![Past sessions](docs/resume.png) |
+| An account | Folders | Resume with another account |
+|---|---|---|
+| ![An account's badge, folders and usage](docs/account.png) | ![Folders and their accounts](docs/folders.png) | ![Past sessions](docs/resume.png) |
 
 ## When the plugin is down
 
@@ -55,6 +58,7 @@ Orca restarts the plugin by itself. After three failures in a row it stops tryin
 - Codex's "Resume in New Chat" uses the folder's account, not the session's.
 - "Claude Agent Teams" cannot use a saved account, so it does not open in a folder that has one.
 - With MCP servers set in Orca, the line in the terminal is longer. Nothing else changes.
+- Adding a Claude account needs `cswap` 1.0 or later.
 - "Unidentified" means the running process does not tell its account.
 
 ## Remove

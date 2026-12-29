@@ -1,0 +1,37 @@
+#!/bin/sh
+# Saves another Claude account in cswap; the default login is never touched.
+# What `cswap login` does since 1.4, for the versions before it:
+# https://github.com/realiti4/claude-swap/blob/main/src/claude_swap/signin.py
+state=${SWAP_ACCOUNTS_DIR:-$HOME/.config/swap-accounts}
+scratch=$state/signin
+PATH=$PATH:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin
+export PATH
+
+mkdir -p "$state"
+running=$(cat "$scratch.pid" 2>/dev/null)
+if [ -n "$running" ] && kill -0 "$running" 2>/dev/null; then
+  echo "swap-accounts: another sign-in is still open in a terminal. Finish it or press Ctrl+C there." >&2
+  exit 1
+fi
+
+# Never `claude auth logout`: it would revoke the login just saved.
+clean() {
+  rm -rf "$scratch" "$scratch.pid"
+  command -v security >/dev/null 2>&1 || return 0
+  # Claude names its Keychain item after the folder.
+  hash=$(printf %s "$scratch" | shasum -a 256 | cut -c1-8)
+  security delete-generic-password -a "$USER" -s "Claude Code-credentials-$hash" >/dev/null 2>&1
+  return 0
+}
+clean
+trap clean EXIT
+trap 'exit 130' INT TERM HUP
+echo $$ >"$scratch.pid"
+(umask 077 && mkdir "$scratch") || exit 1
+cd "$scratch" || exit 1
+
+unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR \
+  CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR CLAUDE_SECURESTORAGE_CONFIG_DIR CLAUDE_CODE_OAUTH_REFRESH_TOKEN CLAUDE_CODE_OAUTH_SCOPES
+export CLAUDE_CONFIG_DIR="$scratch" ANTHROPIC_CONFIG_DIR="$scratch/anthropic"
+# The browser would sign in whatever account it already has open.
+BROWSER=true claude auth login && cswap add

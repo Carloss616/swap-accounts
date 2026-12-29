@@ -1,0 +1,489 @@
+:root {
+  --tile: #1b1d2b;
+  color-scheme: light;
+  font: 13px/1.4 var(--orca-font-sans);
+  background: var(--orca-background);
+  color: var(--orca-foreground);
+}
+:root.dark {
+  color-scheme: dark;
+}
+* {
+  box-sizing: border-box;
+}
+body,
+h2,
+h3,
+p,
+ul {
+  margin: 0;
+  padding: 0;
+  font-size: inherit;
+  list-style: none;
+}
+#app,
+section,
+.card,
+form,
+form label {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+#app {
+  gap: 14px;
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 12px;
+}
+header,
+.line,
+.row,
+.value,
+.buttons,
+.preview {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+h2 {
+  font-size: 14px;
+}
+h3 {
+  padding: 0 2px;
+  font-weight: 400;
+}
+h3,
+.muted {
+  color: var(--orca-muted-foreground);
+}
+.small,
+p.muted {
+  font-size: 12px;
+}
+.grow {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.cut {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+strong {
+  font-weight: 600;
+}
+.percent {
+  font-variant-numeric: tabular-nums;
+}
+.wrong {
+  color: var(--orca-destructive);
+}
+.hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.logo {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.tile {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--side);
+  height: var(--side);
+  border-radius: calc(var(--side) / 4.5);
+  background: var(--tile);
+  color: var(--tint);
+  font: 700 calc(var(--side) * 0.46) / 1 var(--orca-font-mono);
+}
+.tile.s {
+  --side: 22px;
+}
+.tile.m {
+  --side: 32px;
+}
+.tile.l {
+  --side: 44px;
+}
+.tile.xl {
+  --side: 72px;
+}
+.tile > * {
+  grid-area: 1 / 1;
+}
+.tile .logo {
+  width: 78%;
+  height: 78%;
+  opacity: 0.45;
+}
+/* The outline keeps the letters apart from the logo behind them. */
+.tile b {
+  z-index: 1;
+  white-space: nowrap;
+  paint-order: stroke;
+  -webkit-text-stroke: calc(var(--side) / 14) var(--tile);
+}
+.tile svg {
+  z-index: 1;
+  width: 52%;
+  height: 52%;
+  stroke-width: 2.4;
+  filter: drop-shadow(0 0 1px var(--tile)) drop-shadow(0 0 1px var(--tile));
+}
+.preview {
+  justify-content: center;
+  gap: 14px;
+  padding: 6px;
+}
+
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+}
+button {
+  cursor: pointer;
+}
+button,
+select,
+input[type='text'] {
+  min-height: 28px;
+  padding: 4px 10px;
+  border: 1px solid var(--orca-border);
+  border-radius: 8px;
+  background: var(--orca-background);
+}
+button.solid,
+button.outline,
+button.danger,
+button.small,
+button.icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-weight: 600;
+}
+button.solid {
+  border-color: transparent;
+  background: var(--orca-primary);
+  color: var(--orca-primary-foreground);
+}
+button.solid,
+button.outline {
+  min-height: 34px;
+}
+button.danger {
+  color: var(--orca-destructive);
+}
+button.small {
+  min-height: 24px;
+  padding: 2px 8px;
+  font-size: 12px;
+}
+button.icon {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+}
+header button.icon {
+  border-color: transparent;
+  background: none;
+}
+button.link {
+  min-height: 24px;
+  padding: 0 2px;
+  border: 0;
+  background: none;
+  color: var(--orca-muted-foreground);
+}
+button.outline:hover,
+button.icon:hover,
+button.small:hover {
+  background: var(--orca-accent);
+}
+/* In light mode the accent is the block's own grey. */
+button.row:hover,
+label.row:has(> input[type='radio']):hover {
+  background: color-mix(in srgb, var(--orca-foreground) 9%, var(--orca-muted));
+}
+button.link:hover {
+  color: var(--orca-foreground);
+  text-decoration: underline;
+}
+button[aria-disabled='true'] {
+  opacity: 0.5;
+  cursor: default;
+}
+:focus-visible,
+label:has(input[type='radio']:focus-visible) {
+  outline: 2px solid var(--orca-ring);
+  outline-offset: 1px;
+}
+
+.here {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 14px 24px;
+  padding: 12px;
+  border: 1px solid var(--orca-border);
+  border-radius: 12px;
+  background: var(--orca-card);
+}
+.here .card > button:last-child {
+  margin-top: auto;
+}
+section.card {
+  padding: 12px;
+  border: 1px solid var(--orca-border);
+  border-radius: 12px;
+}
+.ready > svg {
+  color: #2e9e5b;
+}
+.unready > svg {
+  color: #c98a1b;
+}
+ol {
+  display: grid;
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  counter-reset: step;
+  list-style: none;
+}
+ol li {
+  position: relative;
+  padding: 1px 0 0 32px;
+  counter-increment: step;
+}
+ol li::before {
+  content: counter(step);
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 22px;
+  border-radius: 11px;
+  background: var(--orca-muted);
+  font: 600 12px/22px var(--orca-font-sans);
+  text-align: center;
+}
+.copyable,
+.help {
+  display: grid;
+  gap: 6px;
+}
+ol .copyable {
+  margin-top: 8px;
+}
+.bar {
+  height: 5px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--orca-border);
+}
+.bar i {
+  display: block;
+  height: 100%;
+  background: var(--tint);
+}
+.bar + .line {
+  margin-top: 2px;
+}
+.warning {
+  display: block;
+  width: 100%;
+  padding: 6px 10px;
+  border: 1px solid #c98a1b;
+  border-radius: 8px;
+  background: none;
+  text-align: start;
+}
+.warning.danger {
+  border-color: var(--orca-destructive);
+}
+
+.block {
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--orca-muted);
+}
+.rule {
+  height: 1px;
+  margin: 3px 8px;
+  background: var(--orca-border);
+}
+.row {
+  width: 100%;
+  min-height: 36px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  text-align: start;
+}
+.row:focus-visible,
+label.row:has(input:focus-visible) {
+  outline-offset: -1px;
+}
+.value {
+  max-width: 62%;
+  min-width: 0;
+}
+.pair {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-inline-end: 8px;
+}
+.pair .row {
+  min-width: 0;
+}
+.session {
+  display: flex;
+  gap: 8px;
+  padding: 6px 8px;
+}
+/* As wide as the badges in the other rows. */
+.row > .logo,
+.row > svg,
+.session > .logo {
+  margin: 3px;
+}
+.buttons {
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+input.name {
+  width: 55%;
+  text-align: end;
+}
+input.letters {
+  width: 56px;
+  text-align: center;
+}
+select {
+  max-width: 62%;
+  text-overflow: ellipsis;
+}
+form label {
+  gap: 4px;
+}
+
+.switch {
+  flex: none;
+  width: 30px;
+  height: 18px;
+  padding: 2px;
+  border-radius: 9px;
+  background: var(--orca-muted-foreground);
+}
+.switch::after {
+  content: '';
+  display: block;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--orca-background);
+}
+[aria-checked='true'] .switch {
+  background: var(--orca-primary);
+}
+[aria-checked='true'] .switch::after {
+  margin-inline-start: auto;
+}
+.segments,
+.icons,
+.colors {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.segments {
+  flex-wrap: nowrap;
+  gap: 0;
+  border: 1px solid var(--orca-border);
+  border-radius: 8px;
+}
+.segments label,
+.icons label,
+.colors label {
+  position: relative;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.segments label {
+  padding: 3px 10px;
+  border-radius: 7px;
+  color: var(--orca-muted-foreground);
+}
+.segments label:has(:checked) {
+  background: var(--orca-primary);
+  color: var(--orca-primary-foreground);
+}
+.segments input,
+.icons input,
+.colors input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.icons label {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+}
+.icons label:has(:checked) {
+  background: var(--orca-primary);
+  color: var(--orca-primary-foreground);
+}
+.colors {
+  max-width: 164px;
+}
+.colors label {
+  padding: 3px;
+  border: 2px solid transparent;
+  border-radius: 50%;
+}
+.colors label:has(:checked) {
+  border-color: var(--orca-foreground);
+}
+.swatch {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--tint);
+}
+code {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--orca-muted);
+  font: 12px var(--orca-font-mono);
+  overflow-wrap: anywhere;
+}

@@ -1,16 +1,19 @@
 import { assert, test } from 'orca/testing'
+import type { Look } from './identity'
 import { markTitle, nextStep, PRESETS, type Applied, type Style } from './marks'
 
 const style = (preset: Style['preset'], custom = ''): Style => ({ preset, custom })
-const work = (s: Style, name = 'Trabajo') => (title: string) => markTitle(s, 'work', name, title)
+const look = (name: string, icon: Look['icon'] = null): Look => ({ name, letters: 'AL', icon, color: 'blue' })
+const work = (s: Style, name = 'Trabajo') => (title: string) => markTitle(s, 'work', look(name), title)
 const bracket = work(style('bracket'))
 const past: Applied = { applied: '[Trabajo] Login', base: 'Login', source: 'Login' }
 
 test('writes every preset with the name of the account', () => {
   const all = (name: string) => PRESETS.map((preset) => work(style(preset, 'Mío '), name)('T'))
-  assert.deepEqual(all('Trabajo'), ['[Trabajo] T', 'Trabajo · T', '💼 T', '💼 Trabajo · T', 'Mío T', 'T'])
-  assert.deepEqual(all('Work'), ['[Work] T', 'Work · T', '💼 T', '💼 Work · T', 'Mío T', 'T'])
-  assert.equal(markTitle(style('bracket'), 'personal', 'Personal', 'T'), '[Personal] T')
+  assert.deepEqual(all('Trabajo'), ['[AL] T', '[Trabajo] T', 'Trabajo · T', '💼 T', '💼 Trabajo · T', 'Mío T', 'T'])
+  assert.deepEqual(all('Work'), ['[AL] T', '[Work] T', 'Work · T', '💼 T', '💼 Work · T', 'Mío T', 'T'])
+  assert.equal(markTitle(style('bracket'), 'personal', look('Personal'), 'T'), '[Personal] T')
+  assert.equal(markTitle(style('letters'), 'work', look('Work', 'star'), 'T'), '⭐ T')
   assert.equal(work(style('custom', '  '))('T'), 'T')
 })
 

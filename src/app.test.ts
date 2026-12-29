@@ -1,0 +1,311 @@
+import { assert, test } from 'orca/testing'
+import { connect, draw } from './app'
+import { recent, samples } from './app.samples'
+import type { Child, Drawn } from './dom'
+
+type Request = [name: string, input: unknown]
+const settled = () => new Promise((done) => setTimeout(done, 5))
+const words = (child: Child): string => (typeof child === 'string' ? child : child.children.map(words).join(child.tag === 'span' || child.tag === 'strong' ? '' : ' '))
+const plain = (child: Child) => words(child).replace(/\s+/g, ' ').trim()
+
+/** The page over a sample, as the worker and a person would use it. */
+async function using(name: keyof typeof samples, body: (page: Page) => Promise<void> | void, locale = 'en', answers: Record<string, (input: never) => unknown> = {}) {
+  const { state, logins } = samples[name]
+  const asked: Request[] = []
+  const focused: string[][] = []
+  const timers: (() => void)[] = []
+  const opened: string[] = []
+  const { setInterval } = globalThis
+  const replies: typeof answers = {
+    state: () => structuredClone(state),
+    logins: () => logins ?? Promise.reject(new Error('timeout')),
+    recent: () => recent,
+    ...answers
+  }
+  Object.assign(globalThis, {
+    setInterval: (run: () => void) => void timers.push(run),
+    document: { visibilityState: 'visible', addEventListener: () => null, documentElement: { classList: { contains: () => false } } },
+    orca: {
+      locale,
+      on: () => null,
+      shell: { openExternal: async (url: string) => void opened.push(url) },
+      host: { call: async () => state.workspace && { workspaceId: state.workspace.id } },
+      plugin: {
+        on: () => null,
+        request: async (request: string, input: never) => {
+          if (!['state', 'logins', 'recent'].includes(request)) asked.push([request, input])
+          return replies[request]?.(input) ?? null
+        }
+      }
+    }
+  })
+  const stop = connect((focus) => void (focus && focused.push(focus)))
+  try {
+    await settled()
+    await body(new Page(asked, focused, timers, opened))
+  } finally {
+    stop()
+    Object.assign(globalThis, { setInterval })
+  }
+}
+
+class Page {
+  constructor(
+    readonly asked: Request[],
+    readonly focused: string[][],
+    readonly timers: (() => void)[],
+    readonly opened: string[]
+  ) {}
+  all(test: (node: Drawn) => boolean): Drawn[] {
+    const found: Drawn[] = []
+    const walk = (child: Child) => {
+      if (typeof child === 'string') return
+      if (test(child)) found.push(child)
+      child.children.forEach(walk)
+    }
+    draw().forEach(walk)
+    return found
+  }
+  get text() {
+    return draw().map(plain).join(' ')
+  }
+  /** Buttons and rows by the name a screen reader gives them. */
+  buttons(name: string | RegExp) {
+    const nameOf = (node: Drawn) => String(node.props['aria-label'] ?? plain(node))
+    return this.all((node) => node.tag === 'button' && (typeof name === 'string' ? nameOf(node) === name : name.test(nameOf(node))))
+  }
+  async press(name: string | RegExp, n = 0) {
+    const button = this.buttons(name)[n]
+    assert.ok(button, `no button ${name}`)
+    ;(button.props.onclick as () => void)()
+    await settled()
+  }
+  async tick() {
+    this.timers.forEach((run) => run())
+    await settled()
+  }
+  field(test: (node: Drawn) => boolean) {
+    return this.all((node) => ['input', 'select'].includes(node.tag) && test(node))[0]!
+  }
+  async enter(node: Drawn, value: string, kind: 'oninput' | 'onchange' = 'onchange') {
+    ;(node.props[kind] as (event: object) => void)({ target: { value } })
+    await settled()
+  }
+  async pick(option: string) {
+    ;(this.field((node) => node.props.type === 'radio' && node.props.value === option).props.onchange as () => void)()
+    await settled()
+  }
+  /** What a screen reader hears after a press. */
+  get said() {
+    return plain(this.all((node) => node.props.key === 'said')[0]!)
+  }
+  get submit() {
+    return this.all((node) => node.tag === 'form')[0]!.props.onsubmit as (event: object) => void
+  }
+}
+
+test("shows this folder's accounts large and the others in a line, each with its own button", async () => {
+  await using('threeAccounts', async (page) => {
+    const cards = page.all((node) => node.tag === 'article').map((node) => node.props['aria-label'])
+    assert.deepEqual(cards, ['Freelance, Claude', 'Acme Labs, Codex'])
+    const names = page.buttons(/^New /).map((node) => node.props['aria-label'])
+    assert.deepEqual(names, [
+      'New Claude session with Freelance',
+      'New Codex session with Acme Labs',
+      'New Claude session with Acme Labs',
+      'New Claude session with Initech',
+      'New Codex session with Initech',
+      'New Codex session with Freelance',
+      'New Claude session with Personal',
+      'New Codex session with Personal'
+    ])
+    for (const name of [names[0]!, names[4]!, names[6]!]) await page.press(name)
+    assert.deepEqual(page.asked.map(([, input]) => input), [
+      { agent: 'claude', account: '2', workspaceId: 'w1' },
+      { agent: 'codex', account: '3', workspaceId: 'w1' },
+      { agent: 'claude', account: 'personal', workspaceId: 'w1' }
+    ])
+    assert.match(page.text, /This folder · work \/ web-app/)
+  })
+})
+
+test('a default login that is also saved shows once, as the saved account', async () => {
+  await using('savedDefault', (page) => {
+    assert.equal(page.buttons(/^New Claude session/).length, 3)
+    assert.equal(page.buttons('New Claude session with Personal').length, 0)
+    assert.match(plain(page.buttons(/Initech, Claude/)[0]!), /Not signed in/)
+  })
+})
+
+test('usage, money and warnings go with their account', async () => {
+  await using('threeAccounts', (page) => {
+    assert.match(page.text, /62% used 5 hours .*34% used 7 days/)
+    assert.match(plain(page.buttons(/Acme Labs, Claude/)[0]!), /ana@acme\.example 30%$/)
+    assert.equal(page.all((node) => node.props.role === 'progressbar').length, 3)
+  })
+  await using('work', (page) => assert.match(page.text, /\$2,400\.00 \/ \$8,000\.00/))
+  await using('noUsage', (page) => {
+    assert.match(page.text, /Uso no disponible\. /)
+    assert.match(page.text, /abre una sesión de Codex con esta cuenta/)
+  }, 'es-MX')
+  await using('oldUsage', (page) => assert.match(page.text, /ago|yesterday|today|in \d+/))
+})
+
+test('shows what it can before the logins answer, and without them', async () => {
+  await using('noAnswer', (page) => {
+    assert.equal(page.buttons(/^Nueva sesión de Claude/).length, 2)
+    assert.equal(page.text.includes('timeout'), false)
+  }, 'es-MX')
+})
+
+test('an account that is gone cannot be opened, and says why', async () => {
+  await using('accountGone', async (page) => {
+    assert.match(page.text, /cswap has no account 1, so it cannot start\. .*Without xswap this account cannot start\. Run this in a terminal: brew tap maddada/)
+    await page.press('New Claude session with Acme Labs')
+    assert.deepEqual(page.asked, [])
+  })
+})
+
+test('edits an identity with a live badge, for both CLIs or for one', async () => {
+  await using('work', async (page) => {
+    await page.press('Resume with another account ›')
+    await page.press('‹ Swap Accounts')
+    assert.deepEqual(page.focused.at(-1), ['to-resume', 'back'])
+  })
+  await using('threeAccounts', async (page) => {
+    await page.press(/^.*Initech, Codex/)
+    const letters = () => page.all((node) => node.tag === 'b').map(plain)
+    const name = () => page.field((node) => node.props.class === 'name')
+    await page.enter(name(), 'Big Lab', 'oninput')
+    assert.deepEqual([letters(), page.asked], [['BL', 'BL', 'IN', 'IN'], []])
+    await page.enter(name(), 'Big Lab')
+    await page.enter(page.field((node) => node.props.class === 'letters'), 'xyz', 'oninput')
+    assert.equal(letters()[0], 'xy')
+    await page.pick('icon')
+    await page.pick('red')
+    await page.press(/^Same for Claude and Codex/)
+    assert.deepEqual(page.asked, [
+      { name: 'Big Lab' }, { icon: 'work' }, { color: 'red' }, { apart: true }
+    ].map((change) => ['looks.set', { agent: 'codex', account: '3', change }]))
+  })
+})
+
+test('a folder takes both accounts at once, or each on its own', async () => {
+  await using('threeAccounts', async (page) => {
+    await page.press('Settings')
+    await page.press(/^Folders/)
+    assert.match(page.text, /web-app .*2 accounts.*Claude Freelance, Codex Acme Labs.*Everything else .*Personal/)
+    await page.press(/^web-app/)
+    const selects = () => page.all((node) => node.tag === 'select')
+    assert.equal(selects().length, 2)
+    await page.enter(selects()[1]!, '3')
+    await page.press(/^Same account/)
+    await page.press('Remove from the list')
+    const path = '/Users/ana/work/web-app'
+    assert.deepEqual(page.asked, [
+      ['folders.set', { path, accounts: { codex: '3' } }],
+      ['folders.set', { path, accounts: { claude: '2', codex: '2' } }],
+      ['folders.remove', { path }]
+    ])
+  })
+  await using('work', async (page) => {
+    await page.press('Settings')
+    await page.press(/^Folders/)
+    await page.press(/^web-app/)
+    assert.deepEqual(page.all((node) => node.tag === 'option').map(plain), ['AL · Acme Labs — ana@acme.example', '🏠 · Personal — Default login'])
+    await page.enter(page.all((node) => node.tag === 'select')[0]!, 'personal')
+    assert.deepEqual(page.asked.at(-1), ['folders.set', { path: '/Users/ana/work/web-app', accounts: { claude: 'personal', codex: 'personal' } }])
+  })
+})
+
+test('adds a folder and goes back to the list', async () => {
+  await using('noAccounts', async (page) => {
+    await page.press('Settings')
+    await page.press(/^Folders/)
+    await page.press('Add folder')
+    await page.enter(page.field(() => true), '~/work/api', 'oninput')
+    page.submit({ preventDefault: () => null })
+    await settled()
+    assert.deepEqual(page.asked, [['folders.add', { path: '~/work/api' }]])
+    assert.match(page.text, /‹ Settings/)
+  })
+})
+
+test('adds an account from a terminal and opens the new one', async () => {
+  let added = false
+  const { state, logins } = samples.work
+  const three = samples.threeAccounts
+  await using('work', async (page) => {
+    await page.press('Add account')
+    await page.press('Add Claude account')
+    assert.deepEqual(page.asked, [['add', { agent: 'claude', workspaceId: 'w1' }]])
+    await page.tick()
+    assert.match(page.text, /Finish in the terminal/)
+    added = true
+    await page.tick()
+    assert.match(page.text, /^‹ Swap Accounts \/ Freelance/)
+  }, 'en', { state: () => (added ? three.state : state), logins: () => (added ? { ...three.logins, codex: logins.codex } : logins) })
+})
+
+test('a missing tool shows its command to copy, and never runs it', async () => {
+  await using('notInstalled', async (page) => {
+    await page.press('Add account')
+    assert.match(page.text, /uv tool install claude-swap .*It needs uv, which was not found\. .*brew tap maddada/)
+    await page.press('Copy command', 1)
+    assert.deepEqual(page.asked, [['copy', { agent: 'codex', what: 'install' }]])
+    assert.deepEqual([page.buttons('Copied').length, page.said], [1, 'Copied'])
+    await page.press('Official instructions')
+    assert.deepEqual(page.opened, ['https://github.com/realiti4/claude-swap#installation'])
+  })
+})
+
+test('a mark is chosen by its example, and own text is saved when applied', async () => {
+  await using('customMark', async (page) => {
+    await page.press('Settings')
+    await page.press(/Work sessions/)
+    assert.match(page.text, /\[AL\] Fix the login \[Acme Labs\] Fix the login .*ACME Fix the login/)
+    await page.enter(page.field((node) => node.props.type === 'text'), 'LAB', 'oninput')
+    assert.deepEqual(page.asked, [])
+    page.submit({ preventDefault: () => null })
+    await settled()
+    await page.pick('letters')
+    assert.deepEqual((page.asked as Request[]).map(([, input]) => (input as { work: unknown }).work), [{ preset: 'custom', custom: 'LAB' }, { preset: 'letters', custom: 'LAB' }])
+  })
+})
+
+test('says how to connect the chats, and when that is done', async () => {
+  await using('work', async (page) => {
+    await page.press('Settings')
+    await page.press(/^Codex/)
+    assert.match(page.text, /Needs setup .*open Settings → Agents → Codex .*Command .*\/Users\/ana\/\.config\/swap-accounts\/bin\/codex .*Open a new terminal/)
+    await page.press('Copy command')
+    assert.deepEqual([page.asked, page.said], [[['copy', { agent: 'codex', what: 'chats' }]], 'Copied'])
+    await page.press('‹ Settings')
+    assert.equal(page.said, '')
+  })
+  await using('connected', async (page) => {
+    await page.press('Ajustes')
+    await page.press(/^Claude Listo/)
+    assert.match(page.text, /Listo .*\/bin\/claude Copiar comando/)
+    assert.equal(page.all((node) => node.tag === 'ol').length, 0)
+  }, 'es-MX')
+})
+
+test('resumes with the last account, or the other one', async () => {
+  await using('work', async (page) => {
+    await page.press(/^Reanudar con otra cuenta/)
+    await page.press('Reanudar (Acme Labs)')
+    await page.press('Con Personal')
+    const session = { agent: 'claude', workspaceId: 'w1', sessionId: 's1' }
+    assert.deepEqual(page.asked, [['open', { ...session, account: '1' }], ['open', { ...session, account: 'personal' }]])
+  }, 'es-MX')
+})
+
+test('a warning about a session goes to it, and a failure is read out', async () => {
+  await using('warnings', async (page) => {
+    await page.press(/Runs on Personal, last used with Acme Labs/)
+    assert.deepEqual(page.asked, [['focus', { workspaceId: 'w2', terminalId: 't2' }]])
+    assert.equal(plain(page.all((node) => node.props.role === 'alert')[0]!), 'tab closed')
+  }, 'en', { focus: () => Promise.reject(new Error('tab closed')) })
+  await using('noWorkspace', (page) => assert.match(page.text, /Select a workspace/))
+})

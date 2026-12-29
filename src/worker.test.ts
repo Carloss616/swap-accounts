@@ -59,6 +59,7 @@ const row = (n: number, agent: string, title: string): Row => ({
 })
 const workspaces = { workspaces: [{ id: 'w1', name: 'web', path: root, projectId: 'p1', kind: 'folder', branch: null, hostId: 'local' }], truncated: false }
 const quiet = { 'workspace.readContext': null, 'statusBar.update': { ok: true } }
+const settled = () => new Promise((done) => setTimeout(done, 20))
 const now = { locale: 'en', workspaceId: null, refresh: true }
 
 test('lists a past session once, and a repeat takes no place in the list', async () => {
@@ -304,8 +305,14 @@ test('a folder keeps an account for each CLI', async () => {
   await withWorker(async (worker) => {
     await worker.request('folders.add', { path: `${root}/` })
     assert.equal(stateFile('folders'), `/a/api\n${root}\n`)
-    await worker.request('folders.set', { path: root, agent: 'codex', account: 'personal' })
+    await worker.request('folders.set', { path: root, accounts: { codex: 'personal' } })
     assert.equal(stateFile('folders'), `/a/api\n${root}\t1\tpersonal\n`)
+    await Promise.all([
+      worker.request('folders.set', { path: root, accounts: { claude: '2' } }),
+      worker.request('folders.set', { path: '/a/api', accounts: { codex: '2' } })
+    ])
+    assert.equal(stateFile('folders'), `/a/api\t1\t2\n${root}\t2\tpersonal\n`)
+    await worker.request('folders.set', { path: '/a/api', accounts: { codex: '1' } })
     await worker.request('folders.remove', { path: root })
     assert.equal(stateFile('folders'), '/a/api\n')
     await assert.rejects(worker.request('folders.add', { path: '/no/such' }), /does not exist/)
@@ -345,9 +352,75 @@ test('the status bar shows the account of the focused folder, and a command open
   const worker = await mountWorker(await import('./worker'), { host })
   await worker.emit('workspace.changed', { context })
   await worker.request('state', { ...now, refresh: false, workspaceId: 'w1' })
-  assert.equal((host.callsOf('statusBar.update').at(-1) as { text: string }).text, '💼 Work')
+  assert.equal((host.callsOf('statusBar.update').at(-1) as { text: string }).text, 'WO · Work')
+  // Knowing the accounts names them, and an edit shows at once.
+  await worker.request('logins', null)
+  await worker.request('looks.set', { agent: 'codex', account: '1', change: { name: 'Acme', icon: 'star' } })
+  await settled()
+  assert.equal((host.callsOf('statusBar.update').at(-1) as { text: string }).text, '⭐ · Acme')
   // No hook ran in this test, so the worker closes what it cannot be sure of.
   await assert.rejects(worker.command('codex.personal'), /could not be started with that account/)
   assert.equal(host.callsOf('terminal.close').length, 1)
+  await worker.deactivate()
+})
+
+test('keeps neither an email nor an id, only a hash that tells the account again', async () => {
+  machine([], [])
+  const host = mockHost({ results: { 'workspace.list': workspaces, 'agent.listSessions': { sessions: [], truncated: false }, ...quiet } })
+  const worker = await mountWorker(await import('./worker'), { host })
+  const shown = await worker.request('logins', null)
+  assert.equal(shown.claude.saved![0]!.email, saved.email)
+  const kept = JSON.stringify([host.callsOf('storage.set'), await worker.request('state', now), shown.claude.saved![0]!.id])
+  assert.match(kept, /"id":"[0-9a-f]{16}"/)
+  assert.equal(/org-1|work\.example/.test(kept), false)
+  await worker.deactivate()
+})
+
+test('letters are the mark of new users only; who had 0.1.0 keeps the name', async () => {
+  machine([], [])
+  for (const [storage, preset] of [[{}, 'letters'], [{ titles: {} }, 'bracket']] as const) {
+    const host = mockHost({ storage, results: { 'workspace.list': workspaces, 'agent.listSessions': { sessions: [], truncated: false }, ...quiet } })
+    const worker = await mountWorker(await import('./worker'), { host })
+    await worker.request('state', now)
+    assert.equal((await worker.request('state', now)).marks.work.preset, preset)
+    await worker.deactivate()
+  }
+})
+
+test('adding an account never goes through the default login', async () => {
+  machine([], [])
+  const host = mockHost({ results: { 'workspace.list': workspaces, ...quiet, 'terminal.create': { terminalId: 't1' }, 'terminal.focus': { ok: true } } })
+  const worker = await mountWorker(await import('./worker'), { host })
+  const cswap = readFileSync(join(root, 'bin/cswap'), 'utf8')
+  const typed = async (agent: 'claude' | 'codex', help = '', version = '1.0.0.post2') => {
+    writeFileSync(join(root, 'bin/cswap'), `#!/bin/sh\n[ "$1" = --help ] && echo "${help}" || echo "cswap ${version}"\n`)
+    await worker.request('add', { agent, workspaceId: 'w1' })
+    return (host.callsOf('terminal.create').at(-1) as { command: string }).command
+  }
+  try {
+    assert.equal(await typed('codex'), 'xswap add --login')
+    assert.equal(await typed('claude', 'cswap login   sign in'), 'cswap login')
+    assert.match(await typed('claude', 'cswap add'), /^\/bin\/sh .*\/bin\/add-claude'?$/)
+    await assert.rejects(typed('claude', 'cswap add', '0.30.0'), /cswap upgrade/)
+  } finally {
+    writeFileSync(join(root, 'bin/cswap'), cswap)
+    await worker.deactivate()
+  }
+})
+
+test('copies a command to install a tool or to set up the chats, and opens no terminal', async () => {
+  machine([], [])
+  program('pbcopy', `cat >${root}/copied`)
+  const host = mockHost({ results: { 'workspace.list': workspaces, ...quiet } })
+  const worker = await mountWorker(await import('./worker'), { host })
+  for (const [agent, what, command] of [
+    ['claude', 'install', /^(uv tool|pipx) install claude-swap$/],
+    ['codex', 'install', /^(brew tap maddada|curl -fsSL https:)/],
+    ['codex', 'chats', /\/swap-accounts\/bin\/codex'?$/]
+  ] as const) {
+    await worker.request('copy', { agent, what })
+    assert.match(readFileSync(join(root, 'copied'), 'utf8'), command)
+  }
+  assert.equal(host.callsOf('terminal.create').length, 0)
   await worker.deactivate()
 })

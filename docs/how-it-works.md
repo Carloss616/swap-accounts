@@ -5,18 +5,39 @@
 | File | What it does |
 |---|---|
 | `src/worker.ts` | Everything that touches Orca or the machine: the launch hook, sessions, marks, usage |
-| `src/panel.tsx`, `src/text.ts` | The panel, in English and Spanish |
+| `src/panel.html`, `src/panel.css`, `src/panel.ts` | The page of the panel |
+| `src/app.ts`, `src/dom.ts`, `src/text.ts` | What the page shows, how it is drawn, and its texts in English and Spanish |
+| `src/identity.ts` | The name, badge and colour of each account |
 | `src/launch.ts` | Reads and writes launch lines |
 | `src/accounts.ts` | Folders, sessions and the account of a running process |
 | `src/logins.ts` | Turns the JSON of `cswap` and `xswap` into cards |
 | `src/marks.ts` | Decides what to do with a title |
 | `bin/claude`, `bin/codex` | The wrapper for Orca's Command field; both run the same script |
+| `bin/add-claude` | Signs in to one more Claude account for `cswap` older than 1.4 |
 
 State lives in `~/.config/swap-accounts`:
 
 - `folders`: a path per line. Alone it means account 1 in both CLIs; otherwise the Claude and the Codex account follow, separated by tabs, as a number or `personal`.
 - `sessions`: agent, session and account per line. The last line of a session wins.
 - `bin/`: a copy of the wrapper, refreshed at each start, because the plugin's folder can move.
+
+Orca's storage for the plugin keeps the rest: the names, badges and colours, the title marks and the names of the tabs it marked.
+
+## Badges
+
+- A choice is kept by CLI and account. The key is a hash of ids that `cswap` (organization and email) and `xswap` (account and user) give, so it follows the account to another number. Without those ids the key is the number.
+- Claude and Codex accounts are paired by email each time the logins are read. Only the pair of numbers is kept, never the email.
+- The choice of a pair is kept in its Claude account. Separating it copies the choice to the Codex account.
+- `cswap` and `xswap` aliases are the first default for a name. The plugin never writes them.
+- A default login that is also a saved account shows once, as the saved one: opening that one is safe if the default login changes later. In a folder that uses the default login it shows as Personal, with a warning.
+
+## Adding an account
+
+Neither way touches the default login.
+
+- Codex: `xswap add --login`.
+- Claude: `cswap login`, which exists since `cswap` 1.4. Before, `bin/add-claude` does the same: `claude auth login` with a folder of its own in `CLAUDE_CONFIG_DIR`, then `cswap add` with the same folder, then it deletes the folder and its Keychain item. It never logs out, because that would revoke the login just saved.
+- Before 1.0, `cswap add` could store the default login under the new email, so the panel asks to update it instead.
 
 ## Launch hook
 
@@ -44,7 +65,7 @@ The hook does not run for chats, for terminals restored after a restart, or for 
 
 ## Usage
 
-`cswap list`, `cswap status` and `xswap usage`, with `--json`, run only while the panel is visible and at most every 5 minutes each. Emails, organizations and plans are shown but never stored or logged; only numbers and aliases are kept.
+`cswap list`, `cswap status` and `xswap usage`, with `--json`, run only while the panel is visible and at most every 5 minutes each; `cswap` also right after its list of accounts changes. Emails and plans are shown but never stored or logged. Numbers, aliases, organization names and badge letters are kept, to name an account before the tools answer.
 
 `xswap usage` exits with 1 when an account fails, but its output says why.
 
@@ -57,4 +78,7 @@ Orca does not tell whether a person typed a title. For a terminal, the plugin cl
 - A session that a chat holds cannot start in a terminal by its id; it has to be forked.
 - A workspace's id in the hook is `<project>::<path>`, not the one `workspace.list` gives.
 - `orca plugin dev reload` does not restart the worker; unloading and loading does.
-- Panel components: `List` takes only `ListItem`, `Link` takes only text, `Image` takes no SVG, and status bar items take no image.
+- Orca's panel components cannot draw letters over a logo, so the panel is an HTML page. Its own background is white in a dark theme unless the page sets one.
+- Status bar items take no image.
+- There is no button in the New tab (+) menu on purpose. A plugin gets one with `newFiles`, but it creates a real `untitled.<extension>` file in the project.
+- A session that runs `git add -A` can pick that file up, even when the plugin deletes it at once. Orca also gives no way to rename or close its tab.

@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { appendFile, chmod, mkdir, readFile, realpath, rename, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -28,11 +29,13 @@ import {
   type AgentProcess,
   type Folder
 } from './accounts'
+import { badgeText, choose, lookOf, namesFrom, withColors, type Looks, type Named, type Names } from './identity'
+import { installHelp, INSTALLERS } from './install'
 import { parseCommand, picksAccount, quote, resumedIn, shortLine, withResume, type Resume } from './launch'
-import { claudeLogins, codexLogins, NOT_INSTALLED, type AgentLogins, type Names, type Row } from './logins'
-import { DEFAULT_MARKS, EMOJI, markTitle, nextStep, type Applied, type Marks } from './marks'
+import { claudeLogins, codexLogins, NOT_INSTALLED, type AgentLogins, type Logins, type Row } from './logins'
+import { DEFAULT_MARKS, FIRST_MARKS, markTitle, nextStep, type Applied, type Marks } from './marks'
 import type { OpenSession, RecentSession } from './protocol'
-import { accountName, textFor } from './text'
+import { textFor } from './text'
 
 const run = promisify(execFile)
 const HOME = homedir()
@@ -41,10 +44,6 @@ const FOLDERS = join(STATE_DIR, 'folders')
 const SESSIONS = join(STATE_DIR, 'sessions')
 // The same places bin/claude looks in when PATH is short.
 const PATH = [process.env.PATH, join(HOME, '.local/bin'), '/opt/homebrew/bin', '/usr/local/bin', join(HOME, '.cargo/bin')].join(':')
-const INSTALL = {
-  cswap: 'uv tool install claude-swap',
-  xswap: 'curl -fsSL https://github.com/maddada/codex-swap/releases/latest/download/install.sh | sh'
-}
 const SETTLE_MS = 1500
 const ASK_EVERY_MS = 5 * 60_000
 const SHELL_TIMEOUT_MS = 20_000
@@ -62,6 +61,8 @@ export const pluginKey = (url: string) =>
 
 /** An update can move the plugin's folder, so Orca's settings get a copy. */
 const wrapperOf = (agent: Agent) => join(STATE_DIR, 'bin', agent)
+/** What to paste in Orca's Command field. */
+const chatCommand = (agent: Agent) => quote(wrapperOf(agent))
 const shippedWrapper = (agent: Agent) => fileURLToPath(new URL(`../bin/${agent}`, import.meta.url))
 const isWrapper = (program: string, agent: Agent) => program === wrapperOf(agent) || program === shippedWrapper(agent)
 
@@ -131,9 +132,15 @@ async function installWrappers(): Promise<void> {
 
 const folders = async () => parseFolders(await readText(FOLDERS))
 
-async function saveFolders(list: readonly Folder[]): Promise<void> {
-  await mkdir(STATE_DIR, { recursive: true })
-  await replaceFile(FOLDERS, formatFolders(list))
+/** In turn, or two quick edits would lose one. */
+let filing: Promise<unknown> = Promise.resolve()
+function changeFolders(change: (list: Folder[]) => Folder[]): Promise<void> {
+  const mine = filing.then(async () => {
+    await mkdir(STATE_DIR, { recursive: true })
+    await replaceFile(FOLDERS, formatFolders(change(await folders())))
+  })
+  filing = mine.catch(() => null)
+  return mine
 }
 
 /** The accounts of a path with its links resolved, as bin/claude does. */
@@ -153,6 +160,11 @@ async function record(agent: Agent, sessionId: string, account: Account): Promis
 
 const isInstalled = async (agent: Agent) => !!(await shell(`command -v ${SWAP[agent]} || true`)).trim()
 
+async function helpFor(agent: Agent) {
+  const found = await shell(`for name in ${INSTALLERS.join(' ')}; do command -v "$name" >/dev/null && echo "$name"; done; true`)
+  return installHelp(agent, found.trim().split('\n'), process.platform === 'win32')
+}
+
 /** A swap tool's `--json` reply, or null when it gives none. */
 async function reply(command: string): Promise<Row | null> {
   try {
@@ -165,6 +177,7 @@ async function reply(command: string): Promise<Row | null> {
 }
 const rowsOf = (answer: Row | null) => (Array.isArray(answer?.accounts) ? (answer.accounts as Row[]) : null)
 const CODEX_ACCOUNTS = 'xswap list --json'
+const CLAUDE_LIST = 'cswap list --json'
 const CLAUDE_STATUS = 'cswap status --json'
 
 async function agentProcesses(): Promise<AgentProcess[]> {
@@ -187,6 +200,7 @@ async function agentProcesses(): Promise<AgentProcess[]> {
 }
 
 export default function activate(orca: OrcaWorkerApi): void {
+  const logError = (error: unknown) => orca.log(error instanceof Error ? error.message : String(error))
   let launching: Launch | null = null
   let launches: Promise<unknown> = Promise.resolve()
   let syncing: Promise<Session[]> | null = null
@@ -197,9 +211,28 @@ export default function activate(orca: OrcaWorkerApi): void {
   const tabs = new Map<string, { sessionId?: string; reopened: boolean }>()
 
   const locale = async () => String((await orca.storage.get('locale')) ?? 'en')
-  const marks = async () => ((await orca.storage.get('marks')) as Marks | null) ?? DEFAULT_MARKS
   const savedTitles = async () => (await orca.storage.get('titles')) as Record<string, Applied> | null
-  const names = async () => ((await orca.storage.get('names')) as Names | null) ?? { claude: [], codex: [] }
+  /** Written down once: later nothing tells who already had 0.1.0. */
+  const marksKept = (async () => {
+    if (!(await orca.storage.get('marks'))) await orca.storage.set('marks', (await savedTitles()) ? FIRST_MARKS : DEFAULT_MARKS)
+  })().catch(logError)
+  const marks = async () => {
+    await marksKept
+    return ((await orca.storage.get('marks')) as Marks | null) ?? DEFAULT_MARKS
+  }
+  const names = async (): Promise<Names> => {
+    const kept = ((await orca.storage.get('names')) as Names | null) ?? { claude: [], codex: [] }
+    // 0.1.0 only kept the number and the alias.
+    const whole = (name: Named): Named => ({ ...{ organization: null, letters: null, id: null, twin: null }, ...name })
+    return { claude: kept.claude.map(whole), codex: kept.codex.map(whole) }
+  }
+  const looks = async () => ((await orca.storage.get('looks')) ?? {}) as Looks
+  /** How to show any account: a missing one is unidentified. */
+  async function looksNow() {
+    const [language, known, chosen] = await Promise.all([locale(), names(), looks()])
+    const text = textFor(language)
+    return { text, look: (agent: Agent, account: Account) => lookOf(text, agent, account, known, chosen) }
+  }
   const connected = async () => ((await orca.storage.get('ready')) ?? {}) as Partial<Record<Agent, boolean>>
   const workspaces = async () => (await orca.host.call('workspace.list')).workspaces
   /** Each workspace's folder, which never moves; null on another machine. */
@@ -262,22 +295,21 @@ export default function activate(orca: OrcaWorkerApi): void {
   }
 
   async function warnMismatches(sessions: Session[]): Promise<void> {
-    const text = textFor(await locale())
+    const { text, look } = await looksNow()
     const warned = ((await orca.storage.get('warned')) as Record<string, string> | null) ?? {}
-    const known = await names()
     for (const { sessionId, agent, account, expected, title } of sessions) {
       if (!sessionId || !expected || !account || warned[sessionId] === account) continue
       warned[sessionId] = account
       await orca.storage.set('warned', warned)
       await orca.host.call('notifications.show', {
         title: text.mismatchTitle,
-        body: text.mismatch(title, accountName(text, account, known[agent]), accountName(text, expected, known[agent]))
+        body: text.mismatch(title, look(agent, account).name, look(agent, expected).name)
       })
     }
   }
 
   async function markTitles(sessions: Session[]): Promise<void> {
-    const [style, language, stored, known] = await Promise.all([marks(), locale(), savedTitles(), names()])
+    const [style, stored, { look }] = await Promise.all([marks(), savedTitles(), looksNow()])
     const firstRun = !stored
     const titles = stored ?? {}
     const save = async ({ row, account }: Session, value: Applied | null) => {
@@ -296,7 +328,6 @@ export default function activate(orca: OrcaWorkerApi): void {
       let past = titles[row.paneKey]
       if (!account) continue
       const who = account === PERSONAL ? 'personal' : 'work'
-      const word = accountName(textFor(language), account, known[agent])
       if (past && past.account !== account) await save(session, past)
       const chat = row.kind === 'chat'
       const restoring = !!past && 'restoring' in past
@@ -309,7 +340,7 @@ export default function activate(orca: OrcaWorkerApi): void {
         await save(session, past)
       }
 
-      const mark = (text: string) => markTitle(style[who], who, word, text)
+      const mark = (text: string) => markTitle(style[who], who, look(agent, account), text)
       const source = sources.get(`${agent} ${sessionId}`) ?? null
       const write = (text: string) =>
         chat
@@ -371,7 +402,6 @@ export default function activate(orca: OrcaWorkerApi): void {
     })
     return syncing
   }
-  const logError = (error: unknown) => orca.log(error instanceof Error ? error.message : String(error))
 
   orca.events.on('agent.status.changed', ({ paneKey, sessionId, state }) => {
     const known = tabs.get(paneKey)
@@ -522,10 +552,18 @@ export default function activate(orca: OrcaWorkerApi): void {
     return [row]
   }
 
+  /** Changes when an account is added, so a new one shows at once. */
+  const claudeRoster = async () =>
+    (await stat(join(HOME, '.claude-swap-backup/sequence.json')).catch(() => null))?.mtimeMs ?? 0
+  let rosterSeen = 0
+
   async function logins(agent: Agent): Promise<AgentLogins> {
-    if (!(await isInstalled(agent))) return NOT_INSTALLED
+    if (!(await isInstalled(agent))) return { ...NOT_INSTALLED, help: await helpFor(agent) }
     if (agent === 'claude') {
-      const [list, status] = await Promise.all([ask('cswap list --json'), ask(CLAUDE_STATUS)])
+      const roster = await claudeRoster()
+      if (roster !== rosterSeen) for (const command of [CLAUDE_LIST, CLAUDE_STATUS]) replies.delete(command)
+      rosterSeen = roster
+      const [list, status] = await Promise.all([ask(CLAUDE_LIST), ask(CLAUDE_STATUS)])
       return claudeLogins(rowsOf(list), status, Date.now())
     }
     const saved = rowsOf(await reply(CODEX_ACCOUNTS))
@@ -533,17 +571,32 @@ export default function activate(orca: OrcaWorkerApi): void {
     return codexLogins(saved, used.flat(), Date.now())
   }
 
-  async function allLogins(): Promise<Record<Agent, AgentLogins>> {
-    const [claude, codex] = await Promise.all([logins('claude'), logins('codex')])
-    const was = await names()
-    const named = ({ saved }: AgentLogins, before: Names[Agent]) =>
-      saved?.map(({ account, alias }) => ({ account, alias: alias?.includes('@') ? null : alias })) ?? before
-    const known: Names = { claude: named(claude, was.claude), codex: named(codex, was.codex) }
-    if (JSON.stringify(known) !== JSON.stringify(was)) {
-      await orca.storage.set('names', known)
+  /** In turn, or an edit and a new account would lose one of the two. */
+  let changing: Promise<unknown> = Promise.resolve()
+  function changeLooks(change: (known: Names, chosen: Looks) => { known: Names; chosen: Looks }): Promise<void> {
+    const mine = changing.then(async () => {
+      const was = { known: await names(), chosen: await looks() }
+      const now = change(was.known, was.chosen)
+      if (JSON.stringify(now) === JSON.stringify(was)) return
+      await Promise.all([orca.storage.set('names', now.known), orca.storage.set('looks', now.chosen)])
       void updateStatusBar()
       void sync().catch(logError)
-    }
+    })
+    changing = mine.catch(() => null)
+    return mine
+  }
+
+  const withHash = (found: AgentLogins): AgentLogins => ({
+    ...found,
+    saved: found.saved && found.saved.map((login) => ({ ...login, id: login.id && createHash('sha256').update(login.id).digest('hex').slice(0, 16) }))
+  })
+
+  async function allLogins(): Promise<Logins> {
+    const [claude, codex] = (await Promise.all(AGENTS.map(logins))).map(withHash) as [AgentLogins, AgentLogins]
+    await changeLooks((was, chosen) => {
+      const known = namesFrom({ claude, codex }, was)
+      return { known, chosen: withColors(known, chosen) }
+    })
     return { claude, codex }
   }
 
@@ -551,15 +604,14 @@ export default function activate(orca: OrcaWorkerApi): void {
     const focused = (await orca.host.call('workspace.readContext'))?.workspaceId
     const path = focused && (await pathOf(focused))
     if (!path) return void (await orca.host.call('statusBar.update', { id: STATUS_ITEM, visible: false }))
-    const [accounts, known, language] = await Promise.all([(await folderAccounts())(path), names(), locale()])
-    const text = textFor(language)
-    const [claude, codex] = AGENTS.map((agent) => accountName(text, accounts[agent], known[agent]))
-    const both = claude === codex ? claude! : `Claude ${claude} · Codex ${codex}`
+    const [accounts, { text, look }] = await Promise.all([(await folderAccounts())(path), looksNow()])
+    const [claude, codex] = [look('claude', accounts.claude), look('codex', accounts.codex)]
+    const same = claude.name === codex.name && badgeText(claude) === badgeText(codex)
+    const both = same ? claude.name : `Claude ${claude.name} · Codex ${codex.name}`
     await orca.host.call('statusBar.update', {
       id: STATUS_ITEM,
       visible: true,
-      // Orca's status bar icons have no briefcase and no house.
-      text: `${EMOJI[AGENTS.every((agent) => accounts[agent] === PERSONAL) ? 'personal' : 'work']} ${both}`,
+      text: same ? `${badgeText(claude)} · ${claude.name}` : `Claude ${badgeText(claude)} · Codex ${badgeText(codex)}`,
       tooltip: text.statusBar(both)
     })
   }
@@ -591,12 +643,13 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
     if (refresh) await sync()
     else if (!latest || translated) void sync().catch(logError)
-    const [accountsFor, path, list, style, known, set] = await Promise.all([
+    const [accountsFor, path, list, style, known, chosen, set] = await Promise.all([
       folderAccounts(),
       workspaceId ? pathOf(workspaceId) : null,
       folders(),
       marks(),
       names(),
+      looks(),
       connected()
     ])
     return {
@@ -607,8 +660,9 @@ export default function activate(orca: OrcaWorkerApi): void {
       open: (latest ?? []).map(({ row: _row, sessionId: _id, resumed: _resumed, ...session }) => session),
       folders: list,
       names: known,
+      looks: chosen,
       marks: style,
-      commands: { claude: quote(wrapperOf('claude')), codex: quote(wrapperOf('codex')) },
+      commands: { claude: chatCommand('claude'), codex: chatCommand('codex') },
       connected: set
     }
   })
@@ -660,26 +714,31 @@ export default function activate(orca: OrcaWorkerApi): void {
     // With its real capitals: bin/claude compares it letter by letter.
     const full = typed.startsWith('/') && (await realpath(typed).catch(() => null))
     if (!full || !(await stat(full)).isDirectory()) throw new Error(textFor(await locale()).noFolder)
-    const list = await folders()
-    if (!list.some((folder) => folder.path === full)) {
+    const isListed = (list: Folder[]) => list.some((folder) => folder.path === full)
+    if (!isListed(await folders())) {
       const { claude, codex } = await allLogins()
       // A CLI without saved accounts stays on its default login there.
       const first = ({ installed, saved }: AgentLogins) => (installed && !saved ? FIRST : (saved?.[0]?.account ?? PERSONAL))
-      await saveFolders([...list, { path: full, claude: first(claude), codex: first(codex) }])
+      await changeFolders((list) => (isListed(list) ? list : [...list, { path: full, claude: first(claude), codex: first(codex) }]))
     }
     foldersChanged()
     return null
   })
 
   orca.panels.handle('folders.remove', async ({ path }) => {
-    await saveFolders((await folders()).filter((folder) => folder.path !== path))
+    await changeFolders((list) => list.filter((folder) => folder.path !== path))
     foldersChanged()
     return null
   })
 
-  orca.panels.handle('folders.set', async ({ path, agent, account }) => {
-    await saveFolders((await folders()).map((folder) => (folder.path === path ? { ...folder, [agent]: account } : folder)))
+  orca.panels.handle('folders.set', async ({ path, accounts }) => {
+    await changeFolders((list) => list.map((folder) => (folder.path === path ? { ...folder, ...accounts } : folder)))
     foldersChanged()
+    return null
+  })
+
+  orca.panels.handle('looks.set', async ({ agent, account, change }) => {
+    await changeLooks((known, chosen) => ({ known, chosen: choose(agent, account, change, known, chosen) }))
     return null
   })
 
@@ -689,11 +748,23 @@ export default function activate(orca: OrcaWorkerApi): void {
     return null
   })
 
-  orca.panels.handle('install', async ({ agent, workspaceId }) => {
-    const tool = SWAP[agent]
-    if (await isInstalled(agent)) return null
-    const { terminalId } = await orca.host.call('terminal.create', { workspaceId, title: tool, command: INSTALL[tool] })
+  async function runInTerminal(workspaceId: string, title: string, command: string): Promise<null> {
+    const { terminalId } = await orca.host.call('terminal.create', { workspaceId, title, command })
     await orca.host.call('terminal.focus', { terminalId }).catch(() => null)
     return null
+  }
+
+  orca.panels.handle('copy', async ({ agent, what }) => {
+    await shell('printf %s "$1" | pbcopy', what === 'install' ? (await helpFor(agent)).command : chatCommand(agent))
+    return null
+  })
+
+  orca.panels.handle('add', async ({ agent, workspaceId }) => {
+    const { add } = textFor(await locale())
+    if (agent === 'codex') return runInTerminal(workspaceId, add, 'xswap add --login')
+    if ((await shell('exec cswap --help')).includes('cswap login')) return runInTerminal(workspaceId, add, 'cswap login')
+    // Before 1.0 it could store the default login under the new email.
+    if (!/ [1-9]/.test(await shell('exec cswap --version'))) throw new Error(textFor(await locale()).oldTool)
+    return runInTerminal(workspaceId, add, `/bin/sh ${quote(fileURLToPath(new URL('../bin/add-claude', import.meta.url)))}`)
   })
 }

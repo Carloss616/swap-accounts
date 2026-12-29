@@ -1,5 +1,6 @@
 import type { Account, Agent, Folder } from './accounts'
-import type { Logins, Names } from './logins'
+import type { Choice, Looks, Names } from './identity'
+import type { Logins } from './logins'
 import type { Marks } from './marks'
 
 export interface OpenSession {
@@ -30,6 +31,7 @@ export interface State {
   open: OpenSession[]
   folders: Folder[]
   names: Names
+  looks: Looks
   marks: Marks
   /** What to paste in Orca's Command field. */
   commands: Record<Agent, string>
@@ -48,9 +50,14 @@ declare module 'orca' {
     focus: { input: { workspaceId: string; terminalId: string | null }; output: null }
     'folders.add': { input: { path: string }; output: null }
     'folders.remove': { input: { path: string }; output: null }
-    'folders.set': { input: { path: string; agent: Agent; account: Account }; output: null }
+    'folders.set': { input: { path: string; accounts: Partial<Record<Agent, Account>> }; output: null }
+    /** For the identity the account uses, which another CLI can share. */
+    'looks.set': { input: { agent: Agent; account: Account; change: Choice }; output: null }
     'marks.set': { input: Marks; output: null }
-    install: { input: { agent: Agent; workspaceId: string }; output: null }
+    /** Opens a terminal where the person signs in. */
+    add: { input: { agent: Agent; workspaceId: string }; output: null }
+    /** Copies what installs the swap tool, or what Orca's Command field takes. */
+    copy: { input: { agent: Agent; what: 'install' | 'chats' }; output: null }
   }
   interface PluginPanelEvents {
     changed: null

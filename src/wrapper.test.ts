@@ -1,5 +1,6 @@
 // Runs bin/claude and bin/codex themselves, with stand-ins for their programs.
 import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -117,4 +118,31 @@ test('personal drops a work login inherited from a work session, and keeps any o
 
 test('does not call itself when its own folder is on PATH', () => {
   assert.match(start('claude', 'personal', [], { PATH: `${BIN.replace(/\/$/, '')}:${root}/bin:/usr/bin:/bin` }).stdout, /^claude /)
+})
+
+test('adds a Claude account with a login of its own, and leaves nothing of it', () => {
+  const log = join(root, 'log')
+  const says = (name: string) => `echo "${name} $* cfg=$CLAUDE_CONFIG_DIR key=$ANTHROPIC_API_KEY$CLAUDE_SECURESTORAGE_CONFIG_DIR" >>${log}`
+  program('claude', `${says('claude')}; [ ! -e ${root}/cancel ] && touch "$CLAUDE_CONFIG_DIR/.claude.json"`)
+  program('cswap', `${says('cswap')}; [ -e "$CLAUDE_CONFIG_DIR/.claude.json" ]`)
+  program('security', `echo "security $*" >>${log}`)
+  const scratch = join(root, 'state/signin')
+  const add = () => {
+    writeFileSync(log, '')
+    const env = { HOME: join(root, 'home'), USER: 'ana', PATH: `${root}/bin:/usr/bin:/bin`, SWAP_ACCOUNTS_DIR: join(root, 'state') }
+    const { status } = spawnSync('/bin/sh', [join(BIN, 'add-claude')], { env: { ...env, ANTHROPIC_API_KEY: 'x', CLAUDE_SECURESTORAGE_CONFIG_DIR: 'x', CLAUDE_CONFIG_DIR: '/other' } })
+    return { status, said: readFileSync(log, 'utf8').trim().split('\n') }
+  }
+  // A sign-in that died half-way left its folder.
+  mkdirSync(scratch)
+  writeFileSync(`${scratch}.pid`, '999999')
+  const item = `security delete-generic-password -a ana -s Claude Code-credentials-${createHash('sha256').update(scratch).digest('hex').slice(0, 8)}`
+  assert.deepEqual(add(), { status: 0, said: [item, `claude auth login cfg=${scratch} key=`, `cswap add cfg=${scratch} key=`, item] })
+  assert.deepEqual([existsSync(scratch), existsSync(`${scratch}.pid`)], [false, false])
+
+  writeFileSync(join(root, 'cancel'), '')
+  assert.deepEqual(add(), { status: 1, said: [item, `claude auth login cfg=${scratch} key=`, item] })
+  // Another one still open is left alone.
+  writeFileSync(`${scratch}.pid`, String(process.pid))
+  assert.deepEqual(add(), { status: 1, said: [''] })
 })

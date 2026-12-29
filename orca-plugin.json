@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "swap-accounts",
   "name": "Swap Accounts",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "license": "MIT",
   "description": "Opens and resumes Claude and Codex with the right account (cswap and xswap) and shows which one each session uses.",
   "engines": { "orca": ">=1.4.259" },
@@ -15,8 +15,8 @@
         "id": "accounts",
         "title": "Swap Accounts",
         "icon": "bot",
-        "entry": "src/panel.tsx",
-        "ui": "components"
+        "entry": "src/panel.html",
+        "ui": "html"
       }
     ],
     "commands": [
