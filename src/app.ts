@@ -137,7 +137,9 @@ export function connect(paint: typeof redraw): () => void {
   document.addEventListener('visibilitychange', updateLogins)
   orca.on('theme', () => redraw())
   orca.plugin.on('changed', update)
+  let told = false
   orca.on('workspace.changed', ({ context }) => {
+    told = true
     const id = context?.workspaceId ?? null
     if (id === ui.workspaceId) return
     Object.assign(ui, { workspaceId: id, recent: null })
@@ -147,13 +149,18 @@ export function connect(paint: typeof redraw): () => void {
   redraw()
   void orca.host
     .call('workspace.readContext')
-    .then((context) => void (ui.workspaceId = context?.workspaceId ?? null))
+    .then((context) => {
+      // The event is newer: an answer that comes after it would undo it.
+      if (!told) ui.workspaceId = context?.workspaceId ?? null
+    })
     .then(update, fail)
   return () => timers.forEach(clearInterval)
 }
 
 const refresh = () =>
   act(async () => {
+    const id = (await orca.host.call('workspace.readContext'))?.workspaceId
+    if (id && id !== ui.workspaceId) Object.assign(ui, { workspaceId: id, recent: null })
     await load(true)
     await loadLogins()
   })
