@@ -464,7 +464,8 @@ test('a CLI that is off is not asked for, listed or shown, and its folders keep 
   })
   const worker = await mountWorker(await import('./worker'), { host })
   await worker.request('agents.show', { agent: 'codex', shown: false })
-  await worker.request('logins')
+  // Not asked is not missing, which the panel would show as an error.
+  assert.equal((await worker.request('logins')).codex.installed, true)
   assert.equal(readFileSync(join(root, 'asked.log'), 'utf8').includes('xswap'), false)
   assert.deepEqual((await worker.request('recent', { workspaceId: 'w1' })).map((s) => s.agent), ['claude'])
   await worker.request('folders.set', { path: root, accounts: { codex: 'personal' } })
@@ -477,7 +478,7 @@ test('a CLI that is off is not asked for, listed or shown, and its folders keep 
   await worker.deactivate()
 })
 
-test('tells whose history has a session once cswap keeps them apart', async () => {
+test('tells whose history has a session, also until cswap joins them again', async () => {
   machine([], [])
   const cswap = readFileSync(join(root, 'bin/cswap'), 'utf8')
   writeFileSync(join(root, 'shared'), 'true')
@@ -498,7 +499,8 @@ echo "{\\"key\\":\\"$3\\",\\"value\\":$(cat ${root}/shared)}"`)
   const held = async () => (await worker.request('recent', { workspaceId: 'w1' })).map((s) => s.heldBy)
   try {
     assert.equal((await worker.request('state', now)).sharesHistory, true)
-    assert.deepEqual(await held(), [null, null, null])
+    // cswap joins the history of 1 only when 1 opens its next session.
+    assert.deepEqual(await held(), [null, ['1'], null])
     await worker.request('history.share', { shared: false })
     assert.equal((await worker.request('state', { ...now, refresh: false })).sharesHistory, false)
     assert.deepEqual(await held(), [['personal'], ['1'], null])
@@ -506,4 +508,21 @@ echo "{\\"key\\":\\"$3\\",\\"value\\":$(cat ${root}/shared)}"`)
     writeFileSync(join(root, 'bin/cswap'), cswap)
     await worker.deactivate()
   }
+})
+
+test('the same names in another order are no change, so reading the logins starts nothing', async () => {
+  machine([], [])
+  const answers = { 'workspace.list': workspaces, 'agent.listSessions': { sessions: [], truncated: false }, ...quiet }
+  const once = mockHost({ results: answers })
+  const first = await mountWorker(await import('./worker'), { host: once })
+  await first.request('logins')
+  await first.deactivate()
+  // Orca gives the keys of an object back in an order of its own.
+  const turned = (value: unknown): unknown =>
+    Array.isArray(value) ? value.map(turned) : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).reverse().map(([key, its]) => [key, turned(its)])) : value
+  const host = mockHost({ storage: turned(once.data().storage) as {}, results: answers })
+  const worker = await mountWorker(await import('./worker'), { host })
+  await worker.request('logins')
+  await worker.deactivate()
+  assert.equal((host.callsOf('storage.set') as { key: string }[]).filter(({ key }) => key === 'names' || key === 'looks').length, 0)
 })

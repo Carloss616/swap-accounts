@@ -56,7 +56,9 @@ export function nextStep(
   if (!past || 'owner' in past || past.applied !== title) {
     return mark(title) === title ? { do: 'nothing' } : { do: 'inspect' }
   }
-  const base = source && source !== past.source && source !== past.applied ? source : past.base
+  // Orca gives a chat's name back as its title, late: it can have an older mark.
+  const isNew = source && source !== past.source && !source.endsWith(` ${past.base}`)
+  const base = isNew ? source : past.base
   const wanted = mark(base)
   if (wanted === title) return { do: 'nothing' }
   return wanted === base ? { do: 'clear', base } : { do: 'rename', title: wanted, base }

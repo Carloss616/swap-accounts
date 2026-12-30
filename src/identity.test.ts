@@ -52,6 +52,13 @@ test('what is not known now stays as it was', () => {
   assert.deepEqual(read(null, null, names), names)
 })
 
+test('a Codex account keeps its pair by who it is while Claude is not read', () => {
+  const [a, b] = ['a@x.example', 'b@x.example'] as const
+  const names = read([person(1, a), person(2, b)], [person(1, a), person(2, b)])
+  const swapped = read(null, [person(1, b), person(2, a), person(3, 'c@x.example')], names)
+  assert.deepEqual(swapped.codex.map(({ twin }) => twin), ['2', '1', null])
+})
+
 test('colours differ while there are enough, and stay when an account leaves', () => {
   const people = Array.from({ length: 8 }, (_, n) => person(n + 1, `p${n}@x.example`))
   const names = read(people, people)

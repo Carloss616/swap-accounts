@@ -4,7 +4,7 @@ import { appendFile, chmod, mkdir, readFile, realpath, rename, stat, writeFile }
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { promisify } from 'node:util'
+import { isDeepStrictEqual, promisify } from 'node:util'
 import type { PluginRequestInput } from 'orca/host'
 import type { OrcaWorkerApi } from 'orca/worker'
 import {
@@ -32,7 +32,7 @@ import {
 import { badgeText, choose, lookOf, namesFrom, withColors, type Look, type Looks, type Named, type Names } from './identity'
 import { installHelp, INSTALLERS } from './install'
 import { parseCommand, picksAccount, quote, resumedIn, shortLine, withResume, type Resume } from './launch'
-import { claudeLogins, codexLogins, NOT_INSTALLED, type AgentLogins, type Logins, type Row } from './logins'
+import { claudeLogins, codexLogins, NOT_ASKED, NOT_INSTALLED, type AgentLogins, type Logins, type Row } from './logins'
 import { DEFAULT_MARKS, FIRST_MARKS, markTitle, nextStep, type Applied, type Marks } from './marks'
 import type { OpenSession, RecentSession } from './protocol'
 import { textFor } from './text'
@@ -614,7 +614,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     const mine = changing.then(async () => {
       const was = { known: await names(), chosen: await looks() }
       const now = change(was.known, was.chosen)
-      if (JSON.stringify(now) === JSON.stringify(was)) return
+      // Not by their text: Orca's storage does not keep the order of the keys.
+      if (isDeepStrictEqual(now, was)) return
       await Promise.all([orca.storage.set('names', now.known), orca.storage.set('looks', now.chosen)])
       void updateStatusBar()
       void sync().catch(logError)
@@ -629,7 +630,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   async function allLogins(without: Agent[] = []): Promise<Logins> {
-    const each = AGENTS.map((agent) => (without.includes(agent) ? NOT_INSTALLED : logins(agent)))
+    const each = AGENTS.map((agent) => (without.includes(agent) ? NOT_ASKED : logins(agent)))
     const [claude, codex] = (await Promise.all(each)).map(withHash) as [AgentLogins, AgentLogins]
     await changeLooks((was, chosen) => {
       const known = namesFrom({ claude, codex }, was)
@@ -729,9 +730,12 @@ export default function activate(orca: OrcaWorkerApi): void {
       const used = last.get(`${agent} ${sessionId}`) ?? null
       recent.push({ sessionId, agent, title, workspaceId: id, updatedAt, last: used, heldBy: null, next: used ?? (await accountsFor(path))[agent] })
     }
-    if (shared !== false) return recent
     const holders = await historiesOf(recent.flatMap(({ agent, sessionId }) => (agent === 'claude' ? [sessionId] : [])))
-    return recent.map((session) => ({ ...session, heldBy: (session.agent === 'claude' && holders.get(session.sessionId)) || null }))
+    return recent.map((session) => {
+      const held = (session.agent === 'claude' && holders.get(session.sessionId)) || null
+      // Shared again, an account's own history joins only at its next launch.
+      return { ...session, heldBy: shared !== false && held?.includes(PERSONAL) ? null : held }
+    })
   })
 
   async function open({ agent, account, workspaceId, sessionId }: PluginRequestInput<'open'>): Promise<null> {

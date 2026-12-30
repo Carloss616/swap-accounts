@@ -35,6 +35,8 @@ test('replaces the old mark when the style, the text or the name changes', () =>
   assert.deepEqual(to(work(style('custom', 'ACME'))), { do: 'rename', title: 'ACME Login', base: 'Login' })
   assert.deepEqual(to(work(style('bracket'), 'Work')), { do: 'rename', title: '[Work] Login', base: 'Login' })
   assert.deepEqual(to(work(style('none'))), { do: 'clear', base: 'Login' })
+  // Two quick changes: Orca still gives a chat's name with the first mark.
+  assert.deepEqual(nextStep(past, '[Trabajo] Login', '[Work] Login', bracket), { do: 'nothing' })
 })
 
 test('never touches a name the owner typed', () => {

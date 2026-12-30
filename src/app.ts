@@ -768,22 +768,28 @@ function resume(now: State): Child[] {
   ]
 }
 
+/** The account that shows what a mark looks like. */
+function exampleOf(now: State, who: Who): { agent: Agent; look: Look } {
+  const agent = shownIn(now)[0]!
+  return { agent, look: lookAt(agent, who === 'work' ? (now.names[agent][0]?.account ?? FIRST) : PERSONAL) }
+}
+
 function settings(now: State): Child[] {
   const t = text()
-  const mine = now.names.claude[0]?.account ?? FIRST
   return [
     list('ul', {}, row({ key: 'folders', lead: icon('folder'), label: t.folders, value: h('span', { class: 'muted' }, String(now.folders.length)), to: { page: 'folders' } })),
     block(
       t.marks,
-      ...(['work', 'personal'] as const).map((who) =>
-        row({
+      ...(['work', 'personal'] as const).map((who) => {
+        const { agent, look } = exampleOf(now, who)
+        return row({
           key: who,
-          lead: tile('claude', lookAt('claude', who === 'work' ? mine : PERSONAL), 's'),
+          lead: tile(agent, look, 's'),
           label: t.sessions[who],
-          value: h('span', { class: 'muted cut' }, markTitle(now.marks[who], who, lookAt('claude', who === 'work' ? mine : PERSONAL), '').trim() || t.noMark),
+          value: h('span', { class: 'muted cut' }, markTitle(now.marks[who], who, look, '').trim() || t.noMark),
           to: { page: 'mark', who }
         })
-      )
+      })
     ),
     h(
       'section',
@@ -986,7 +992,7 @@ function markPage(now: State, who: Who): Child[] {
     redraw()
     send(orca.plugin.request('marks.set', marks))
   }
-  const look = lookAt('claude', who === 'work' ? (now.names.claude[0]?.account ?? FIRST) : PERSONAL)
+  const { look } = exampleOf(now, who)
   const example = (preset: Style['preset']) => markTitle({ ...style, preset }, who, look, t.example)
   return [
     list(

@@ -362,6 +362,17 @@ test('a CLI that is off leaves the panel, and the last one stays on', async () =
   })
 })
 
+test('the title marks take their example from a CLI that is on', async () => {
+  const state = structuredClone(samples.work.state!)
+  const codex = [{ ...state.names.codex[0]!, letters: 'CO', twin: null }]
+  await using('work', async (page) => {
+    await page.press('Settings')
+    assert.match(page.text, /Work sessions *\[CO\]/)
+    await page.press(/Work sessions/)
+    assert.match(page.text, /\[CO\] /)
+  }, 'en', { state: () => ({ ...state, looks: {}, names: { claude: [], codex }, hidden: ['claude'] }) })
+})
+
 test('history can be kept apart, and then a session goes on only where it is', async () => {
   let sharesHistory = true
   await using('work', async (page) => {

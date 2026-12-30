@@ -60,6 +60,8 @@ const blank = (account: Account): Login => ({
   id: null
 })
 export const NOT_INSTALLED: AgentLogins = { installed: false, saved: null, personal: blank(PERSONAL) }
+/** For a CLI that is off, with nothing known to be wrong. */
+export const NOT_ASKED: AgentLogins = { ...NOT_INSTALLED, installed: true }
 
 const record = (value: unknown): Row => (value && typeof value === 'object' ? (value as Row) : {})
 const time = (value: unknown): number | null => (typeof value === 'string' && Date.parse(value)) || null

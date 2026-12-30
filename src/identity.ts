@@ -75,8 +75,9 @@ export function namesFrom({ claude, codex }: Logins, was: Names): Names {
     return { account, alias, organization, letters, id, twin: null }
   }
   const free = [...(claude.saved ?? [])]
-  const twin = ({ account, email }: Login): Account | null => {
-    if (!claude.saved) return was.codex.find((name) => name.account === account)?.twin ?? null
+  const twin = ({ account, email, id }: Login): Account | null => {
+    // By number only without an id: xswap can give a number to another account.
+    if (!claude.saved) return was.codex.find((name) => (id && name.id ? name.id === id : name.account === account))?.twin ?? null
     const at = free.findIndex((login) => !!email && login.email?.toLowerCase() === email.toLowerCase())
     return at < 0 ? null : free.splice(at, 1)[0]!.account
   }

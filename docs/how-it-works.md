@@ -26,7 +26,7 @@ Orca's storage for the plugin keeps the rest: the names, badges and colours, the
 ## Badges
 
 - A choice is kept by CLI and account. The key is a hash of ids that `cswap` (organization and email) and `xswap` (account and user) give, so it follows the account to another number. Without those ids the key is the number.
-- Claude and Codex accounts are paired by email each time the logins are read. Only the pair of numbers is kept, never the email.
+- Claude and Codex accounts are paired by email each time the logins are read. Only the pair of numbers is kept, never the email. While Claude is off or `cswap` does not answer, a Codex account keeps its last pair by its key.
 - The choice of a pair is kept in its Claude account. Separating it copies the choice to the Codex account.
 - `cswap` and `xswap` aliases are the first default for a name. The plugin never writes them.
 - A default login that is also a saved account shows once, as the saved one: opening that one is safe if the default login changes later. In a folder that uses the default login it shows as Personal, with a warning.
@@ -81,8 +81,8 @@ The switch in Settings is `cswap`'s own `run.shareHistory`, so it also holds for
 
 - While it is on, `projects` and `history.jsonl` in each profile are links to `~/.claude`.
 - Turning it off removes the links when the account opens its next session. A session open at that moment goes on in a new, partial file.
-- What was shared stays in `~/.claude`. Turning it on again merges each profile's history there.
-- While it is off, the worker looks for each past session's file in `~/.claude` and in the profiles, so the panel offers only the accounts that have it. It reads names, never contents.
+- What was shared stays in `~/.claude`. Turning it on again merges each profile's history there, but only when that account opens its next session.
+- The worker looks for each past session's file in `~/.claude` and in the profiles, so the panel offers only the accounts that can go on with it. While history is shared, that is any account for a file in `~/.claude`, and only its own account for one not merged yet. It reads names, never contents.
 
 ## Titles
 
