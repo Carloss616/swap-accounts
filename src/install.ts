@@ -9,6 +9,8 @@ export interface InstallHelp {
 
 const XSWAP = 'https://github.com/maddada/codex-swap'
 export const XSWAP_UPGRADE = 'xswap upgrade'
+/** Saves the login Claude is using now, without changing it. */
+export const CSWAP_SAVE = 'cswap add'
 /** The first one with `run --no-share-history`. */
 export const XSWAP_SEPARATES = '0.3.9'
 /** What decides the command, looked for on this computer. */

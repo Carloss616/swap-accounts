@@ -69,7 +69,7 @@ export interface State {
   sharesHistory: boolean | null
 }
 
-export type Copied = 'install' | 'upgrade' | 'chats'
+export type Copied = 'install' | 'upgrade' | 'chats' | 'save'
 
 declare module 'orca' {
   interface PluginRequests {
@@ -99,7 +99,7 @@ declare module 'orca' {
     'history.separate': { input: { account: Account }; output: null }
     /** Opens a terminal where the person signs in. */
     add: { input: { agent: Agent; workspaceId: string }; output: null }
-    /** Copies what installs or upgrades the swap tool, or what Orca's Command field takes. */
+    /** Copies what installs or upgrades the swap tool, what saves the default login in it, or what Orca's Command field takes. */
     copy: { input: { agent: Agent; what: Copied }; output: null }
   }
   interface PluginPanelEvents {

@@ -89,6 +89,11 @@ export const samples = {
   noWorkspace: { state: { ...work, workspace: null }, logins: one },
   longFolder: { state: { ...work, folders: [{ path: `/Users/ana/work/${LONG}`, claude: '1', codex: 'personal' }] }, logins: one },
   savedDefault: { state: many, logins: { claude: { ...three.claude, personal: { ...three.claude.saved![2]!, account: 'personal', sameAs: '3' } }, codex: three.codex } },
+  personalSaved: {
+    state: { ...fresh, names: { claude: claude('Home'), codex: [] } },
+    logins: { claude: of([login('1', 'ana@home.example', { usage: [span(42, 604_800)] })], { usage: [span(42, 604_800)], sameAs: '1' }), codex: of([]) }
+  },
+  defaultIsWork: { state: { ...work, workspace: fresh.workspace }, logins: { ...one, claude: of([acme], { sameAs: '1' }) } },
   warnings: {
     state: { ...work, open: [...work.open, changed] },
     logins: { claude: of([{ ...acme, endsAt: soon }]), codex: of([{ ...acmeCodex, usage: [], at: null, signedOut: true }]) }
