@@ -81,3 +81,8 @@ test('counts the days of a login that ends within a week', () => {
   assert.deepEqual([left(), left(iso(7.1)), left(iso(6.5)), left(iso(0.2)), left(iso(-1))], [null, null, 6, 0, -1])
   assert.equal(claude({ usageStatus: 'relogin_required' }).signedOut, true)
 })
+
+test('Codex: whether each account shares its conversations, and never a guess', () => {
+  const { saved } = codexLogins([{ number: 1, shareHistory: true }, { number: 2, shareHistory: false }, { number: 3 }], [], now)
+  assert.deepEqual(saved!.map((login) => login.shares), [true, false, null])
+})

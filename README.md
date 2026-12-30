@@ -37,7 +37,8 @@ To update, run `orca plugin update carloss616.swap-accounts`.
 - **Add account:** opens a terminal where you sign in. Your default login does not change.
 - **Resume with another account:** past sessions of this workspace. A session that was a chat continues as a copy, in a terminal.
 - **CLIs you use:** in Settings, turn off Claude or Codex and the panel and the status bar leave it out. New sessions of it still follow the folder.
-- **Claude history:** `cswap` links the prompts and conversations of every saved account to those of the default login, unless told otherwise. Settings shows that and turns it off, for work that must stay apart. A session then resumes only with an account whose history has it.
+- **Conversations:** the panel says whether your accounts share their conversations, for each CLI, and its page says what that means. `cswap` joins those of every saved Claude account with the default login's unless told otherwise: turn it off there for work that must stay apart. A session then resumes only with the account that has it. For Codex it is only shown, because `xswap` has no option to turn it off.
+- **Moving what was shared:** once Claude's are apart, that page lists the folders still with the default login that belong to a saved account, and moves them there with their memory. It never joins or replaces a folder, and leaves one with an open session where it is.
 - **Command palette:** Claude or Codex, Work or Personal.
 - **Orca's own buttons:** new terminals follow the folder without any setting.
 - **Title marks:** `[AL] Fix the login`, with the letters of the badge, or another style. Names you typed are never changed.
@@ -61,6 +62,7 @@ Orca restarts the plugin by itself. After three failures in a row it stops tryin
 - Codex's "Resume in New Chat" uses the folder's account, not the session's.
 - "Claude Agent Teams" cannot use a saved account, so it does not open in a folder that has one.
 - With MCP servers set in Orca, the line in the terminal is longer. Nothing else changes.
+- Moving a folder takes its conversations and memory. What you typed in it stays in the default login's prompt history (the up arrow).
 - Adding a Claude account needs `cswap` 1.0 or later.
 - "Unidentified" means the running process does not tell its account.
 

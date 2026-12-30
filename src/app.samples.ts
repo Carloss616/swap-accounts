@@ -15,7 +15,7 @@ const commands = {
 
 const login = (account: Account, email: string, more: Partial<Login> = {}): Login => ({
   account, email, alias: null, organization: null, plan: null, usage: [], at: more.usage ? Date.now() : null,
-  noUsage: null, signedOut: false, endsAt: null, sameAs: null, id: null, ...more
+  noUsage: null, signedOut: false, endsAt: null, sameAs: null, shares: true, id: null, ...more
 })
 const spent: Usage = { percent: 30, seconds: null, spent: { used: 2400, limit: 8000, currency: 'USD' } }
 const span = (percent: number, seconds: number): Usage => ({ percent, seconds, spent: null })

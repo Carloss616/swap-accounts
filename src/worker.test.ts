@@ -1,5 +1,5 @@
 // Runs the worker itself, in a home of its own with stand-ins for its programs.
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
@@ -506,6 +506,65 @@ echo "{\\"key\\":\\"$3\\",\\"value\\":$(cat ${root}/shared)}"`)
     assert.deepEqual(await held(), [['personal'], ['1'], null])
   } finally {
     writeFileSync(join(root, 'bin/cswap'), cswap)
+    await worker.deactivate()
+  }
+})
+
+test('moves only the folders that belong to a saved account, and only while the histories are apart', async () => {
+  machine([], [['claude', 'claude', '']])
+  const cswap = readFileSync(join(root, 'bin/cswap'), 'utf8')
+  const folders = stateFile('folders')
+  program('cswap', `[ "$1" = config ] || { echo '${JSON.stringify({ accounts: [saved] })}'; exit; }
+[ "$2" = set ] && { echo "$4" >${root}/shared; exit; }
+echo "{\\"value\\":$(cat ${root}/shared)}"`)
+  writeFileSync(join(root, 'shared'), 'true')
+  setState('folders', '/acme\t1\t1\n')
+  const profile = join(root, '.claude-swap-backup/sessions/1-me_work.example')
+  const kept = join(root, '.claude/projects')
+  const own = join(profile, 'projects')
+  for (const [dir, cwd] of [['-acme-api', '/acme/api'], ['-acme-web', '/acme/web'], ['-acme-ios', '/acme/ios'], ['-acme-docs', '/acme/docs'], ['-home', '/home']] as const) {
+    mkdirSync(join(kept, dir), { recursive: true })
+    writeFileSync(join(kept, dir, `of${dir}.jsonl`), JSON.stringify({ cwd }))
+  }
+  mkdirSync(join(profile, 'sessions'), { recursive: true })
+  writeFileSync(join(profile, 'sessions/100.json'), JSON.stringify({ sessionId: 'of-acme-ios', cwd: '/acme/ios', name: 'Fix it' }))
+  writeFileSync(join(root, '.claude/settings.json'), '{}')
+  symlinkSync(kept, own)
+  const all = ['-acme-api', '-acme-web', '-acme-ios', '-acme-docs', '-home']
+  const host = mockHost({ results: { 'workspace.list': workspaces, 'agent.listSessions': { sessions: [], truncated: false }, ...quiet } })
+  const worker = await mountWorker(await import('./worker'), { host })
+  const blocked = async () => Object.fromEntries((await worker.request('conversations')).left.map((it) => [it.dir, it.blocked]))
+  const move = () => worker.request('conversations.move', { account: '1', folders: all })
+  const shares = async () => (await worker.request('logins')).claude.saved?.[0]?.shares
+  try {
+    // cswap may still join them, so nothing is left behind.
+    assert.deepEqual(await blocked(), {})
+    await move()
+    // Off, and linked all the same, as after `cswap run 1 --share-history`.
+    await worker.request('history.share', { shared: false })
+    assert.equal(await shares(), true)
+    assert.deepEqual([...new Set(Object.values(await blocked()))], ['linked'])
+    await move()
+    assert.equal(all.every((dir) => existsSync(join(kept, dir))), true)
+
+    unlinkSync(own)
+    mkdirSync(join(own, '-acme-docs'), { recursive: true })
+    assert.equal(await shares(), false)
+    assert.deepEqual(await blocked(), { '-acme-api': null, '-acme-web': null, '-acme-ios': 'open', '-acme-docs': 'exists' })
+    const { running, oneMemory } = await worker.request('conversations')
+    assert.deepEqual([running, oneMemory], [{ '1': 1 }, false])
+    writeFileSync(join(root, '.claude/settings.json'), '{"autoMemoryDirectory":"~/memory"}')
+    assert.equal((await worker.request('conversations')).oneMemory, true)
+
+    // Halfway: one cannot move, and the others still do.
+    chmodSync(join(kept, '-acme-api'), 0o555)
+    await assert.rejects(move(), /still where they were: \/acme\/api$/)
+    chmodSync(join(kept, '-acme-api'), 0o755)
+    const where = all.map((dir) => [existsSync(join(kept, dir, `of${dir}.jsonl`)), existsSync(join(own, dir, `of${dir}.jsonl`))])
+    assert.deepEqual(where, [[true, false], [false, true], [true, false], [true, false], [true, false]])
+  } finally {
+    writeFileSync(join(root, 'bin/cswap'), cswap)
+    setState('folders', folders ?? '')
     await worker.deactivate()
   }
 })

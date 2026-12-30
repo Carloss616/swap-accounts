@@ -378,6 +378,9 @@ span.line {
   gap: 8px;
   padding: 6px 8px;
 }
+.row.about {
+  align-items: flex-start;
+}
 /* As wide as the badges in the other rows. */
 .row > .logo,
 .row > svg,

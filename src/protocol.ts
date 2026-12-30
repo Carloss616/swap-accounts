@@ -28,6 +28,29 @@ export interface RecentSession {
   next: Account
 }
 
+/** A folder of Claude conversations that stayed in the default login's history. */
+export interface LeftFolder {
+  /** Its name in ~/.claude/projects. */
+  dir: string
+  /** Where its conversations were opened. */
+  path: string
+  account: Account
+  conversations: number
+  memory: boolean
+  /** Why it cannot move now. */
+  blocked: 'linked' | 'exists' | 'open' | null
+  /** The title of the session that is open in it. */
+  session: string | null
+}
+
+export interface Conversations {
+  /** The open sessions of each account, in Orca or not. */
+  running: Partial<Record<Account, number>>
+  /** Whether Claude's settings keep one memory for every account. */
+  oneMemory: boolean
+  left: LeftFolder[]
+}
+
 export interface State {
   workspace: { id: string; folder: string; accounts: Record<Agent, Account> } | null
   open: OpenSession[]
@@ -41,7 +64,7 @@ export interface State {
   connected: Partial<Record<Agent, boolean>>
   /** The CLIs the person does not use, which the panel leaves out. */
   hidden: Agent[]
-  /** Whether cswap gives every account one history; null when it does not tell. */
+  /** What cswap is set to do at an account's next session; null when it does not tell. */
   sharesHistory: boolean | null
 }
 
@@ -61,6 +84,10 @@ declare module 'orca' {
     'looks.set': { input: { agent: Agent; account: Account; change: Choice }; output: null }
     'marks.set': { input: Marks; output: null }
     'agents.show': { input: { agent: Agent; shown: boolean }; output: null }
+    /** What only the page of Claude's conversations shows. */
+    conversations: { input: null; output: Conversations }
+    /** Moves folders by their `dir`; the ones that cannot move now stay. */
+    'conversations.move': { input: { account: Account; folders: string[] }; output: null }
     /** Changes cswap's own setting, so it holds outside Orca too. */
     'history.share': { input: { shared: boolean }; output: null }
     /** Opens a terminal where the person signs in. */

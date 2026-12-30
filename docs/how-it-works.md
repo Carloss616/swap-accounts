@@ -11,6 +11,7 @@
 | `src/launch.ts` | Reads and writes launch lines |
 | `src/accounts.ts` | Folders, sessions and the account of a running process |
 | `src/logins.ts` | Turns the JSON of `cswap` and `xswap` into cards |
+| `src/history.ts` | Finds where Claude keeps each account's conversations, and moves folders of them |
 | `src/marks.ts` | Decides what to do with a title |
 | `bin/claude`, `bin/codex` | The wrapper for Orca's Command field; both run the same script |
 | `bin/add-claude` | Signs in to one more Claude account for `cswap` older than 1.4 |
@@ -75,14 +76,34 @@ The hook does not run for chats, for terminals restored after a restart, or for 
 
 `xswap usage` exits with 1 when an account fails, but its output says why.
 
-## Claude history
+## Conversations
 
-The switch in Settings is `cswap`'s own `run.shareHistory`, so it also holds for a `cswap run` typed by hand.
+### Claude
 
-- While it is on, `projects` and `history.jsonl` in each profile are links to `~/.claude`.
+The switch is `cswap`'s own `run.shareHistory`, so it also holds for a `cswap run` typed by hand.
+
+- While it is on, `projects` and `history.jsonl` in each profile (`~/.claude-swap-backup/sessions/<number>-<email>`) are links to `~/.claude`.
 - Turning it off removes the links when the account opens its next session. A session open at that moment goes on in a new, partial file.
 - What was shared stays in `~/.claude`. Turning it on again merges each profile's history there, but only when that account opens its next session.
-- The worker looks for each past session's file in `~/.claude` and in the profiles, so the panel offers only the accounts that can go on with it. While history is shared, that is any account for a file in `~/.claude`, and only its own account for one not merged yet. It reads names, never contents.
+- `cswap run 1 --share-history` wins over the setting, and links the profile again. So the panel looks at the link of each profile too, and says when an account still shares although the setting is off, or has not joined yet. It cannot know why.
+- With `autoMemoryDirectory` in `~/.claude/settings.json`, which every account uses, project memory is one for all even with history apart.
+- The worker looks for each past session's file in `~/.claude` and in the profiles, so the panel offers only the accounts that can go on with it. While history is shared, that is any account for a file in `~/.claude`, and only its own account for one not merged yet.
+
+### Moving folders
+
+With the setting off, the page lists the folders in `~/.claude/projects` that belong to a saved account.
+
+- The account comes from the `cwd` written in each conversation and the folders in Settings, not from the name of the folder. Nothing else in a conversation is used. If one has no `cwd`, or they belong to different accounts, the folder is not listed.
+- The profile needs a `projects` folder of its own. If it is still a link, the page says to open and close a session first.
+- If the profile already has that folder, it stays. Folders are never joined.
+- A folder with an open session stays, and the page names the session. Claude writes one file for each process in `sessions/<pid>.json`, in `~/.claude` and in each profile, also outside Orca. The chats come from Orca's list.
+- Each folder moves with one rename, which happens whole or not at all. If one fails, the others still move and the page names the one that did not.
+- Everything is checked again when the button is pressed.
+- `history.jsonl`, the prompts of the up arrow, is one file for all folders, so it does not move.
+
+### Codex
+
+`xswap list --json` says for each account whether it shares. An account shares after its first `xswap run --share-history`, and `xswap` 0.3.8 has no option to turn it off. The panel adds accounts without that flag, so they start separate.
 
 ## Titles
 

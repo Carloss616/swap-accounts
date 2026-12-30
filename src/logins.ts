@@ -28,6 +28,8 @@ export interface Login {
   endsAt: number | null
   /** The saved account that is the default login too. */
   sameAs: Account | null
+  /** Whether its conversations are kept with the default login's now. */
+  shares: boolean | null
   /** Stays when the account's number changes; the worker hashes it. */
   id: string | null
 }
@@ -57,6 +59,7 @@ const blank = (account: Account): Login => ({
   signedOut: false,
   endsAt: null,
   sameAs: null,
+  shares: null,
   id: null
 })
 export const NOT_INSTALLED: AgentLogins = { installed: false, saved: null, personal: blank(PERSONAL) }
@@ -140,6 +143,7 @@ function codexAccount(row: Row, used: Row | undefined, now: number): Login {
     ),
     noUsage: !word(used?.error) ? null : /access token expired/.test(String(used?.error)) ? 'expired' : 'other',
     signedOut: ['login_required', 'invalid_credentials'].includes(String(row.loginStatus)),
+    shares: typeof row.shareHistory === 'boolean' ? row.shareHistory : null,
     id: idOf(row.accountId, row.userId)
   }
 }

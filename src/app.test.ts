@@ -373,24 +373,122 @@ test('the title marks take their example from a CLI that is on', async () => {
   }, 'en', { state: () => ({ ...state, looks: {}, names: { claude: [], codex }, hidden: ['claude'] }) })
 })
 
-test('history can be kept apart, and then a session goes on only where it is', async () => {
+const sharing = (claude: (boolean | null)[], codex = claude) => {
+  const { logins } = structuredClone(samples.threeAccounts)
+  logins.claude.saved!.forEach((login, n) => (login.shares = claude[n]!))
+  logins.codex.saved!.forEach((login, n) => (login.shares = codex[n]!))
+  return logins
+}
+const sharedState = (sharesHistory: boolean | null, more = {}) => ({ ...structuredClone(samples.threeAccounts.state), sharesHistory, ...more })
+const rows = (page: Page) => page.buttons(/^(Claude|Codex), /).map(plain)
+
+test('the main view says who shares conversations, and only what is known', async () => {
+  const cases = [
+    [true, [true, true, true], [true, true, true], ['Claude, Shared between your accounts ›', 'Codex, Shared between your accounts ›']],
+    [false, [false, false, null], [false, false, false], ['Claude, Separate for each account ›', 'Codex, Separate for each account ›']],
+    // Off in cswap, and linked all the same.
+    [false, [true, false, null], [false, true, false], ['Claude, Still shared: Acme Labs ›', 'Codex, Shared: Freelance ›']],
+    [false, [true, true, true], [true, true, true], ['Claude, Still shared: Acme Labs, Freelance, and Initech ›', 'Codex, Shared between your accounts ›']],
+    // On, and joined only at the next session of each.
+    [true, [true, false, null], [true, true, true], ['Claude, Shared: Acme Labs and Initech ›', 'Codex, Shared between your accounts ›']],
+    [true, [false, false, false], [true, true, true], ['Claude, Shared from the next session ›', 'Codex, Shared between your accounts ›']],
+    [null, [true, true, true], [true, null, true], []]
+  ] as const
+  for (const [set, claude, codex, expected] of cases) {
+    await using('threeAccounts', (page) => assert.deepEqual(rows(page), expected), 'en', {
+      state: () => sharedState(set), logins: () => sharing([...claude], [...codex])
+    })
+  }
+  await using('threeAccounts', (page) => assert.deepEqual(rows(page), ['Codex, Shared between your accounts ›']), 'en', { state: () => sharedState(true, { hidden: ['claude'] }) })
+  for (const name of ['noAccounts', 'noAnswer', 'notInstalled'] as const) await using(name, (page) => assert.deepEqual(rows(page), []))
+})
+
+test("Claude's page has the switch, warns about open sessions and tells whose memory is one", async () => {
   let sharesHistory = true
-  await using('work', async (page) => {
-    await page.press('Settings')
+  let oneMemory = false
+  await using('threeAccounts', async (page) => {
+    await page.press(/^Claude, /)
+    assert.match(page.text, /Claude conversations +Shared between your accounts/)
+    assert.match(page.text, /Acme Labs has 2 open sessions\. Close them/)
+    assert.equal(page.text.includes('Personal has'), false)
+    assert.match(page.text, /reads and changes it/)
     await page.press('Share history between accounts')
-    assert.deepEqual(page.asked, [['history.share', { shared: false }]])
-    assert.match(page.text, /keeps its own prompts/)
+    assert.deepEqual(page.asked.at(-2), ['history.share', { shared: false }])
+    assert.match(page.text, /Separate for each account.*changes only its own/)
+    assert.equal(page.text.includes('open sessions'), false)
+    oneMemory = true
+    page.changed()
+    await settled()
+    assert.match(page.text, /autoMemoryDirectory/)
     await page.press('‹ Swap Accounts')
+    await page.press('Settings')
+    assert.equal(page.text.includes('Share history'), false)
+  }, 'en', {
+    state: () => sharedState(sharesHistory),
+    logins: () => sharing([sharesHistory, null, null]),
+    conversations: () => ({ running: { '1': 2, personal: 3 }, oneMemory, left: [] }),
+    'history.share': () => void (sharesHistory = false)
+  })
+})
+
+test('the switch waits until it is known who has open sessions', async () => {
+  await using('threeAccounts', async (page) => {
+    await page.press(/^Claude, /)
+    assert.match(page.text, /Loading/)
+    await page.press('Share history between accounts')
+    assert.deepEqual(page.asked, [['conversations', null]])
+  }, 'en', { state: () => sharedState(true), conversations: () => new Promise<never>(() => {}), 'history.share': () => null })
+})
+
+test('moves the folders that can, and says what to do with the others', async () => {
+  const folder = (dir: string, account: string, blocked: string | null = null, session: string | null = null) =>
+    ({ dir, path: `/Users/ana/acme/${dir}`, account, conversations: dir === 'api' ? 12 : 1, memory: dir === 'api', blocked, session })
+  let left = [folder('api', '1'), folder('web', '1'), folder('docs', '1', 'exists'), folder('ios', '1', 'open', 'Fix the login'), folder('site', '2', 'linked')]
+  await using('threeAccounts', async (page) => {
+    await page.press(/^Claude, /)
+    assert.match(page.text, /acme \/ api12 conversations · with memory/)
+    assert.match(page.text, /acme \/ docs1 conversationStays here: Acme Labs already has/)
+    assert.match(page.text, /acme \/ ios1 conversationClose “Fix the login” first/)
+    assert.match(page.text, /these belong to Freelance\. To move them, first open and close a session/)
+    // While they are linked, it does see them.
+    assert.equal(page.text.includes('these belong to Freelance. While'), false)
+    assert.equal(page.buttons(/^Move .* to Freelance$/).length, 0)
+    await page.press('Move 2 folders to Acme Labs')
+    assert.deepEqual(page.asked.at(-2), ['conversations.move', { account: '1', folders: ['api', 'web'] }])
+    // One failed: the page says so and shows what is there now.
+    assert.match(page.text, /could not be moved: web.*acme \/ web/)
+    assert.equal(page.text.includes('acme / api'), false)
+    assert.equal(page.buttons('Move 1 folder to Acme Labs').length, 1)
+  }, 'en', {
+    state: () => sharedState(false),
+    logins: () => sharing([false, true, null]),
+    conversations: () => ({ running: {}, oneMemory: false, left }),
+    'conversations.move': () => {
+      left = left.slice(1)
+      throw new Error('could not be moved: web')
+    }
+  })
+})
+
+test("Codex's page explains, and has nothing to press", async () => {
+  await using('threeAccounts', async (page) => {
+    await page.press(/^Codex, /)
+    assert.match(page.text, /Shared: Acme Labs and Initech/)
+    assert.match(page.text, /with Acme Labs, Initech, and Personal is kept together.*The other accounts keep their own/)
+    assert.match(page.text, /start separate.*has no option to turn that off/)
+    assert.equal(page.text.includes('Project memory'), false)
+    assert.equal(page.all((node) => node.tag === 'button').length, 1)
+  }, 'en', { logins: () => sharing([null], [true, false, true]) })
+})
+
+test('a session goes on only where its conversation is', async () => {
+  await using('work', async (page) => {
     await page.press(/^Resume with another account/)
     assert.equal(page.buttons('With Personal').length, 1)
     assert.match(page.text, /in the history of Personal\./)
     await page.press('Resume (Acme Labs)')
-    assert.equal(page.asked.length, 1)
-  }, 'en', {
-    state: () => ({ ...structuredClone(samples.work.state), sharesHistory }),
-    'history.share': () => void (sharesHistory = false),
-    recent: () => [{ ...recent[0]!, heldBy: ['personal'] }]
-  })
+    assert.equal(page.asked.length, 0)
+  }, 'en', { recent: () => [{ ...recent[0]!, heldBy: ['personal'] }] })
 })
 
 test('an empty answer never hides the workspace that is open, and Refresh finds it', async () => {

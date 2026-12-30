@@ -18,7 +18,7 @@ import {
 } from './identity'
 import { daysLeft, OLD_USAGE, type Login, type Logins, type Usage } from './logins'
 import { markTitle, PRESETS, type Marks, type Style, type Who } from './marks'
-import type { OpenSession, RecentSession, State } from './protocol'
+import type { Conversations, LeftFolder, OpenSession, RecentSession, State } from './protocol'
 import { textFor } from './text'
 
 const NAMES = { claude: 'Claude', codex: 'Codex' } as const
@@ -31,7 +31,7 @@ type View =
   | { page: 'account'; agent: Agent; account: Account }
   | { page: 'folder'; path: string }
   | { page: 'mark'; who: Who }
-  | { page: 'chats'; agent: Agent }
+  | { page: 'chats' | 'conversations'; agent: Agent }
 
 const fresh = () => ({
   state: null as State | null,
@@ -39,6 +39,7 @@ const fresh = () => ({
   view: { page: 'main' } as View,
   logins: null as { askedAt: number; of: Logins } | null,
   recent: null as RecentSession[] | null,
+  conversations: null as Conversations | null,
   failure: null as string | null,
   busy: false,
   /** The command that was just copied. */
@@ -82,6 +83,17 @@ async function loadRecent(): Promise<void> {
   const id = ui.workspaceId
   const list = id ? await orca.plugin.request('recent', { workspaceId: id }) : []
   if (id === ui.workspaceId) ui.recent = list
+}
+
+/** The logins tell which accounts share now, and only Claude has more to tell. */
+async function loadConversations(): Promise<void> {
+  const { view } = ui
+  const more = async () => {
+    if (view.page !== 'conversations' || view.agent !== 'claude') return
+    ui.conversations = await orca.plugin.request('conversations', null, { timeoutMs: 60_000 })
+  }
+  await Promise.all([more(), loadLogins()])
+  redraw()
 }
 
 const viewId = (view: View) => `to-${Object.values(view).join('-')}`
@@ -136,7 +148,10 @@ export function connect(paint: typeof redraw): () => void {
   ]
   document.addEventListener('visibilitychange', updateLogins)
   orca.on('theme', () => redraw())
-  orca.plugin.on('changed', update)
+  orca.plugin.on('changed', () => {
+    update()
+    if (ui.view.page === 'conversations') void loadConversations().catch(() => null)
+  })
   let told = false
   orca.on('workspace.changed', ({ context }) => {
     told = true
@@ -181,6 +196,9 @@ const PATHS = {
   ready: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M8 12.3l2.8 2.7 5.2-5.7',
   unready: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M12 7.5v5.5M12 16.4v.1',
   unchecked: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M9.6 9.6a2.4 2.4 0 1 1 3.4 2.2c-.7.3-1 .8-1 1.6M12 16.4v.1',
+  warn: 'M12 9v4M12 17v.1M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z',
+  talk: 'M21 12a8 8 0 0 1-11.5 7.2L4 21l1.8-5.2A8 8 0 1 1 21 12z',
+  again: 'M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5',
   refresh: 'M20 11a8 8 0 1 0-2.3 6.6M20 4v7h-7',
   folder: 'M3 6h6l2 2h10v11H3z',
   settings:
@@ -304,6 +322,8 @@ function titleOf(view: View): string {
       return t.sessions[view.who]
     case 'chats':
       return NAMES[view.agent]
+    case 'conversations':
+      return t.conversationsOf(NAMES[view.agent])
   }
 }
 
@@ -329,6 +349,8 @@ function page(view: View, now: State): Child[] {
       return markPage(now, view.who)
     case 'chats':
       return chatsPage(now, view.agent)
+    case 'conversations':
+      return conversationsPage(now, view.agent)
   }
 }
 
@@ -378,20 +400,60 @@ function main(now: State): Child[] {
       h('div', { class: 'here' }, ...shownIn(now).map((agent) => card(agent, workspace.accounts[agent], workspace.id)))
     ),
     others.length ? block(t.otherAccounts, ...others.map(({ agent, account }) => accountRow(agent, account, workspace.id))) : '',
-    list('ul', { key: 'resume' }, resumeRow()),
+    block(
+      t.conversations,
+      ...shownIn(now).map((agent) => {
+        const sharing = sharingOf(now, agent)
+        return sharing ? pageRow({ page: 'conversations', agent }, loadConversations, NAMES[agent], sharing) : ''
+      }),
+      pageRow({ page: 'resume' }, loadRecent, t.resumeWith)
+    ),
     button({ id: 'to-add', key: 'add' }, () => show({ page: 'add' }), icon('plus'), t.addAccount)
   ]
 }
 
-function resumeRow(): Child {
+interface Sharing {
+  /** `some`: by account in Codex; in Claude, those that did not separate yet. */
+  state: 'shared' | 'some' | 'apart'
+  accounts: Account[]
+  title: string
+}
+/** Null when it is not known, or no saved account could share. */
+function sharingOf(now: State, agent: Agent): Sharing | null {
+  const t = text()
+  const saved = ui.logins?.of[agent].saved
+  const isKnown = agent === 'claude' ? now.sharesHistory !== null : saved?.every(({ shares }) => shares !== null)
+  if (!saved?.length || !isKnown) return null
+  const isOn = agent === 'claude' && now.sharesHistory
+  // With sharing on, one that never opened a session joins at its first.
+  const accounts = saved.filter(({ shares }) => shares ?? isOn).map(({ account }) => account)
+  if (accounts.length === saved.length && (isOn || agent === 'codex')) return { state: 'shared', accounts, title: t.areShared }
+  if (!accounts.length) return isOn ? { state: 'shared', accounts, title: t.willShare } : { state: 'apart', accounts, title: t.areApart }
+  const names = namesOf(agent, accounts)
+  if (isOn) return { state: 'shared', accounts, title: t.areSharedBy(names) }
+  return { state: 'some', accounts, title: agent === 'claude' ? t.stillShared(names) : t.areSharedBy(names) }
+}
+const namesOf = (agent: Agent, accounts: Account[]) => new Intl.ListFormat(orca.locale).format(accounts.map((account) => nameOf(agent, account)))
+/** The colour of the icon; its words always say the same. */
+const signOf = ({ state }: Sharing) => (state === 'apart' ? ({ tone: 'ready', sign: 'ready' } as const) : ({ tone: 'unready', sign: 'warn' } as const))
+
+/** A row whose page asks for what it shows. */
+function pageRow(to: View, load: () => Promise<void>, label: string, sharing?: Sharing): Child {
+  const { tone, sign } = sharing ? signOf(sharing) : ({ tone: '', sign: 'again' } as const)
   const press = () => {
-    show({ page: 'resume' })
-    void act(loadRecent)
+    show(to)
+    void load().then(() => redraw(), fail)
   }
   return h(
     'li',
-    {},
-    h('button', { type: 'button', class: 'row', id: 'to-resume', onclick: press }, h('span', { class: 'grow' }, text().resumeWith), h('span', { class: 'muted', 'aria-hidden': true }, '›'))
+    { key: viewId(to) },
+    h(
+      'button',
+      { type: 'button', class: `row ${tone}`, id: viewId(to), onclick: press },
+      icon(sign),
+      h('span', { class: 'grow' }, h('span', {}, label), sharing ? h('span', { class: 'hidden' }, ', ') : '', sharing ? h('span', { class: 'muted cut' }, sharing.title) : ''),
+      h('span', { class: 'muted', 'aria-hidden': true }, '›')
+    )
   )
 }
 
@@ -666,7 +728,7 @@ const fit = (value: string, most: number) => (clip(value, most + 1) === clip(val
 function toggle(label: string, help: string, on: boolean, press: () => unknown, lead: Child = '', off = false): Child {
   return h(
     'button',
-    { type: 'button', class: 'row', role: 'switch', 'aria-checked': on, 'aria-disabled': off, onclick: press },
+    { type: 'button', class: 'row', role: 'switch', 'aria-checked': on, 'aria-disabled': off, onclick: () => off || press() },
     lead,
     h('span', { class: 'grow' }, h('span', {}, label), help ? h('span', { class: 'muted small cut' }, help) : ''),
     h('span', { class: 'switch', 'aria-hidden': true })
@@ -798,7 +860,6 @@ function settings(now: State): Child[] {
       list('div', {}, ...AGENTS.map((agent) => useToggle(now, agent))),
       muted(t.clisHelp)
     ),
-    now.sharesHistory === null || now.hidden.includes('claude') ? '' : history(now, now.sharesHistory),
     block(
       t.chats,
       ...shownIn(now).map((agent) =>
@@ -818,7 +879,6 @@ function settings(now: State): Child[] {
 function useToggle(now: State, agent: Agent): Child {
   const shown = !now.hidden.includes(agent)
   const press = () => {
-    if (shown && shownIn(now).length === 1) return
     ui.state = { ...now, hidden: shown ? [...now.hidden, agent] : now.hidden.filter((other) => other !== agent) }
     // What is known leaves out a CLI that was off, so it is asked again.
     ui.logins = null
@@ -828,23 +888,110 @@ function useToggle(now: State, agent: Agent): Child {
   return toggle(NAMES[agent], '', shown, press, plainLogo(agent), shown && shownIn(now).length === 1)
 }
 
-function history(now: State, shared: boolean): Child {
+function conversationsPage(now: State, agent: Agent): Child[] {
   const t = text()
+  const sharing = sharingOf(now, agent)
+  if (!sharing) return [muted(ui.logins ? t.notKnown : t.loading)]
+  const { state, accounts, title } = sharing
+  const personal = nameOf(agent, PERSONAL)
+  const isApart = state === 'apart'
+  const { tone, sign } = signOf(sharing)
+  const about = isApart
+    ? t.keptApart(personal)
+    : state === 'some' && agent === 'claude'
+      ? t.stillLinked(personal)
+      : t.keptTogether(namesOf(agent, [...accounts, PERSONAL]))
+  const waiting = agent === 'claude' && state === 'shared' ? ui.logins!.of.claude.saved!.filter(({ shares }) => shares === false) : []
+  const meaning = (name: keyof typeof PATHS, label: string, means: string) =>
+    h('li', { key: label }, h('div', { class: 'row about' }, icon(name), h('span', { class: 'grow' }, h('strong', { class: 'cut' }, label), h('span', { class: 'muted' }, means))))
+  return [
+    h(
+      'section',
+      { key: 'state', class: 'card' },
+      h('div', { class: `line ${tone}` }, icon(sign), h('strong', { class: 'grow' }, title)),
+      accounts.length || isApart ? muted(about) : '',
+      state === 'some' && agent === 'codex' ? muted(t.restApart) : '',
+      waiting.length ? muted(t.notJoined(namesOf(agent, waiting.map(({ account }) => account)))) : ''
+    ),
+    block(
+      t.whatItMeans,
+      meaning('talk', t.talks, isApart ? t.talksApart : t.talksShared),
+      agent === 'codex' ? '' : meaning('book', t.memory, ui.conversations?.oneMemory ? t.oneMemory : isApart ? t.memoryApart : t.memoryShared),
+      meaning('again', t.resuming, isApart ? t.resumingApart : t.resumingShared)
+    ),
+    ...(agent === 'claude' ? claudeSharing(now, isApart) : [muted(t.codexSharing)])
+  ]
+}
+
+function claudeSharing(now: State, isApart: boolean): Child[] {
+  const t = text()
+  const { running = {}, left = [] } = ui.conversations ?? {}
+  // The switch waits for the warning about open sessions.
+  const isWaiting = !ui.conversations && !ui.failure
+  const shared = now.sharesHistory === true
   const press = () =>
     act(async () => {
       await orca.plugin.request('history.share', { shared: !shared })
-      ui.state = { ...ui.state!, sharesHistory: !shared }
       ui.recent = null
+      await loadConversations()
+    })
+  const open = Object.entries(running).filter(([account]) => account !== PERSONAL)
+  return [
+    list('div', { key: 'switch' }, toggle(t.shareHistory, '', shared, press, '', ui.busy || isWaiting)),
+    isWaiting ? muted(t.loading) : '',
+    ...(isApart ? [] : open.map(([account, count]) => h('p', { key: `open ${account}`, class: 'warning' }, t.openNow(nameOf('claude', account), count!)))),
+    ...[...new Set(left.map(({ account }) => account))].map((account) => leftOf(account, left.filter((folder) => folder.account === account))),
+    muted(t.alwaysShared)
+  ]
+}
+
+/** The folders of an account that stayed with the default login. */
+function leftOf(account: Account, left: LeftFolder[]): Child {
+  const t = text()
+  const name = nameOf('claude', account)
+  const ready = left.filter(({ blocked }) => !blocked)
+  const isLinked = left.some(({ blocked }) => blocked === 'linked')
+  const move = () =>
+    act(async () => {
+      try {
+        await orca.plugin.request('conversations.move', { account, folders: ready.map(({ dir }) => dir) }, { timeoutMs: 60_000 })
+      } finally {
+        ui.recent = null
+        await loadConversations()
+      }
     })
   return h(
     'section',
-    { key: 'history', 'aria-label': t.history },
-    h('h3', {}, t.history),
-    list('div', {}, toggle(t.shareHistory, '', shared, press)),
-    muted(shared ? t.historyShared : t.historyApart),
-    muted(t.historyWhen)
+    { key: `left ${account}` },
+    h('h3', {}, t.leftIn(name, nameOf('claude', PERSONAL))),
+    list(
+      'ul',
+      {},
+      ...left.map(({ dir, path, conversations, memory, blocked, session }) =>
+        h(
+          'li',
+          { key: dir },
+          h(
+            'div',
+            { class: 'row about' },
+            icon('folder'),
+            h(
+              'span',
+              { class: 'grow' },
+              h('span', { class: 'cut', title: path }, path.split('/').slice(-2).join(' / ')),
+              h('span', { class: 'muted cut' }, [t.conversationCount(conversations), memory && t.withMemory].filter(Boolean).join(' · ')),
+              blocked === 'exists' ? h('span', {}, t.moveExists(name)) : blocked === 'open' ? h('span', {}, t.moveOpen(session ?? '')) : ''
+            )
+          )
+        )
+      )
+    ),
+    ready.length ? button({ off: ui.busy }, move, t.move(ready.length, name)) : '',
+    isLinked ? h('p', { class: 'warning' }, t.moveLinked(name)) : muted(t.leftHelp(name))
   )
 }
+
+/** xswap has no command for it, so the page only explains. */
 
 /** The badges of a folder, and its account when both CLIs share one. */
 function folderBadges(now: State, accounts: Record<Agent, Account>): Child[] {

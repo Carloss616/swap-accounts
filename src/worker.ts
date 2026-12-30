@@ -29,12 +29,13 @@ import {
   type AgentProcess,
   type Folder
 } from './accounts'
+import { isLinked, leftFolders, moveFolder, profileOf, runningClaude, type Running } from './history'
 import { badgeText, choose, lookOf, namesFrom, withColors, type Look, type Looks, type Named, type Names } from './identity'
 import { installHelp, INSTALLERS } from './install'
 import { parseCommand, picksAccount, quote, resumedIn, shortLine, withResume, type Resume } from './launch'
 import { claudeLogins, codexLogins, NOT_ASKED, NOT_INSTALLED, type AgentLogins, type Logins, type Row } from './logins'
 import { DEFAULT_MARKS, FIRST_MARKS, markTitle, nextStep, type Applied, type Marks } from './marks'
-import type { OpenSession, RecentSession } from './protocol'
+import type { LeftFolder, OpenSession, RecentSession } from './protocol'
 import { textFor } from './text'
 
 const run = promisify(execFile)
@@ -185,6 +186,15 @@ const SHARE_HISTORY = 'run.shareHistory'
 async function readSharesHistory(): Promise<boolean | null> {
   const value = (await reply(`cswap config get ${SHARE_HISTORY} --json`))?.value
   return typeof value === 'boolean' ? value : null
+}
+
+/** With `autoMemoryDirectory`, every account reads and writes one folder. */
+function hasOneMemory(settings: string): boolean {
+  try {
+    return !!JSON.parse(settings).autoMemoryDirectory
+  } catch {
+    return false
+  }
 }
 
 /** The accounts with each Claude session in a history of their own. A linked
@@ -593,15 +603,20 @@ export default function activate(orca: OrcaWorkerApi): void {
   const claudeRoster = async () =>
     (await stat(join(HOME, '.claude-swap-backup/sequence.json')).catch(() => null))?.mtimeMs ?? 0
   let rosterSeen = 0
+  async function askClaude(command: string): Promise<Row | null> {
+    const roster = await claudeRoster()
+    if (roster !== rosterSeen) for (const old of [CLAUDE_LIST, CLAUDE_STATUS]) replies.delete(old)
+    rosterSeen = roster
+    return ask(command)
+  }
 
   async function logins(agent: Agent): Promise<AgentLogins> {
     if (!(await isInstalled(agent))) return { ...NOT_INSTALLED, help: await helpFor(agent) }
     if (agent === 'claude') {
-      const roster = await claudeRoster()
-      if (roster !== rosterSeen) for (const command of [CLAUDE_LIST, CLAUDE_STATUS]) replies.delete(command)
-      rosterSeen = roster
-      const [list, status] = await Promise.all([ask(CLAUDE_LIST), ask(CLAUDE_STATUS)])
-      return claudeLogins(rowsOf(list), status, Date.now())
+      const [list, status] = await Promise.all([askClaude(CLAUDE_LIST), askClaude(CLAUDE_STATUS)])
+      const found = claudeLogins(rowsOf(list), status, Date.now())
+      const saved = found.saved?.map(async (login) => ({ ...login, shares: login.email ? await isLinked(HOME, profileOf(HOME, login.account, login.email)) : null }))
+      return { ...found, saved: saved ? await Promise.all(saved) : null }
     }
     const saved = rowsOf(await reply(CODEX_ACCOUNTS))
     const used = await Promise.all(['', ...(saved ?? []).map((row) => String(Number(row.number)))].map(codexUsage))
@@ -803,6 +818,51 @@ export default function activate(orca: OrcaWorkerApi): void {
     const others = (await hidden()).filter((other) => other !== agent)
     await orca.storage.set('hidden', shown ? others : [agent])
     void updateStatusBar()
+    return null
+  })
+
+  /** Orca's list has the chats that wait without a process; the files, the rest. */
+  async function openClaude(): Promise<Running[]> {
+    const [sessions, pids] = await Promise.all([openSessions(), shell('ps -Aww -o pid=,comm=').then(agentPids)])
+    const running = new Map((await runningClaude(HOME, (pid) => pids.get(pid) === 'claude')).map((it) => [it.sessionId, it]))
+    for (const { agent, sessionId, title, account } of sessions) {
+      if (agent !== 'claude' || !sessionId) continue
+      const known = running.get(sessionId)
+      running.set(sessionId, { sessionId, cwd: known?.cwd ?? null, title: title || (known?.title ?? ''), account: known?.account ?? account })
+    }
+    return [...running.values()]
+  }
+
+  async function claudeProfiles(): Promise<Map<Account, string>> {
+    const rows = rowsOf(await askClaude(CLAUDE_LIST)) ?? []
+    return new Map(rows.map(({ number, email }) => [String(number), profileOf(HOME, String(number), String(email))]))
+  }
+
+  /** Nothing is left behind while cswap may join the histories again. */
+  async function leftBehind(profiles: Map<Account, string>, running: Running[]): Promise<LeftFolder[]> {
+    if ((await sharesHistory(true)) !== false) return []
+    const accountsFor = await folderAccounts()
+    return leftFolders(HOME, profiles, async (path) => (await accountsFor(path)).claude, running)
+  }
+
+  orca.panels.handle('conversations', async () => {
+    const [running, profiles, settings] = await Promise.all([openClaude(), claudeProfiles(), readText(join(HOME, '.claude/settings.json'))])
+    const count: Partial<Record<Account, number>> = {}
+    for (const { account } of running) if (account) count[account] = (count[account] ?? 0) + 1
+    return { running: count, oneMemory: hasOneMemory(settings), left: await leftBehind(profiles, running) }
+  })
+
+  orca.panels.handle('conversations.move', async ({ account, folders }) => {
+    const [running, profiles] = await Promise.all([openClaude(), claudeProfiles()])
+    const failed: string[] = []
+    for (const left of await leftBehind(profiles, running)) {
+      if (left.account !== account || left.blocked || !folders.includes(left.dir)) continue
+      await moveFolder(HOME, profiles.get(account)!, left.dir).catch((error) => {
+        logError(error)
+        failed.push(left.path)
+      })
+    }
+    if (failed.length) throw new Error(textFor(await locale()).notMoved(failed.join(', ')))
     return null
   })
 
