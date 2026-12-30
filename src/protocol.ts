@@ -99,6 +99,8 @@ declare module 'orca' {
     'history.separate': { input: { account: Account }; output: null }
     /** Opens a terminal where the person signs in. */
     add: { input: { agent: Agent; workspaceId: string }; output: null }
+    /** Opens a terminal to sign in again; a default login that is saved goes by its number. */
+    renew: { input: { agent: Agent; account: Account; workspaceId: string }; output: null }
     /** Copies what installs or upgrades the swap tool, what saves the default login in it, or what Orca's Command field takes. */
     copy: { input: { agent: Agent; what: Copied }; output: null }
   }

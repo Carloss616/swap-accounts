@@ -431,6 +431,21 @@ test('adding an account never goes through the default login', async () => {
   }
 })
 
+test('signs in again as the same account, and as the default login in any folder', async () => {
+  machine([], [])
+  const host = mockHost({ results: { 'workspace.list': workspaces, ...quiet, 'terminal.create': { terminalId: 't1' }, 'terminal.focus': { ok: true } } })
+  const worker = await mountWorker(await import('./worker'), { host })
+  for (const [agent, account] of [['claude', '2'], ['codex', '3'], ['claude', 'personal'], ['codex', 'personal']] as const)
+    await worker.request('renew', { agent, account, workspaceId: 'w1' })
+  assert.deepEqual((host.callsOf('terminal.create') as { command: string }[]).map(({ command }) => command), [
+    'cswap login 2',
+    'xswap login 3',
+    'env SWAP_ACCOUNT=personal claude auth login',
+    'env SWAP_ACCOUNT=personal codex login'
+  ])
+  await worker.deactivate()
+})
+
 test('copies a command to install a tool or to set up the chats, and opens no terminal', async () => {
   machine([], [])
   program('pbcopy', `cat >${root}/copied`)

@@ -266,6 +266,13 @@ section.card {
 .unready > svg {
   color: #c98a1b;
 }
+.bad > svg {
+  color: var(--orca-destructive);
+}
+.notice > button.link {
+  color: var(--orca-foreground);
+  text-decoration: underline;
+}
 .unchecked > svg {
   color: var(--orca-muted-foreground);
 }

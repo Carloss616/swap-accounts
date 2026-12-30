@@ -510,7 +510,7 @@ function card(agent: Agent, account: Account, workspaceId: string | null, inPage
         ),
     ...(login?.usage ?? []).map((usage, _n, all) => usageBar(usage, t.usageOf(`${look.name}, ${NAMES[agent]}`), all.length === 1)),
     login?.at && isOld(login) ? muted(ago(login.at)) : '',
-    ...warnings(agent, account, login),
+    ...warnings(agent, account, login, workspaceId, inPage),
     saveHelp(agent, account, login, inPage),
     button(
       {
@@ -598,13 +598,18 @@ function problem(agent: Agent, account: Account, login: Login | undefined): stri
   return login && daysLeft(login, Date.now()) === -1 ? t.ended : null
 }
 
+/** A line about an account, with what solves it when the panel can. */
+const notice = (message: string, bad = false, action: Child = '') =>
+  h('div', { class: `line notice ${bad ? 'bad' : 'unready'}` }, icon('warn'), h('span', { class: 'grow' }, message), action)
+
 /** The default login is a saved account. Only one that has folders of its own is
  * a likely mistake: the others may be saved just to see their usage. */
-function defaultIs(agent: Agent, account: Account): Child {
+function defaultIs(agent: Agent, account: Account, inPage: boolean): Child {
   const t = text()
   const name = nameOf(agent, account)
   const hasFolders = ui.state?.folders.some((folder) => folder[agent] === account)
-  return hasFolders ? h('p', { class: 'warning danger' }, t.sameAs(name)) : muted(t.savedAs(SWAP[agent], name))
+  if (hasFolders) return notice(t.sameAs(name), true)
+  return inPage ? muted(t.savedAs(SWAP[agent], name)) : ''
 }
 
 /** cswap only tells the usage of the accounts it has saved. */
@@ -615,17 +620,27 @@ function saveHelp(agent: Agent, account: Account, login: Login | undefined, inPa
   return inPage ? h('div', { class: 'help' }, help, copyable(agent, 'save', CSWAP_SAVE)) : help
 }
 
-function warnings(agent: Agent, account: Account, login: Login | undefined): Child[] {
+function warnings(agent: Agent, account: Account, login: Login | undefined, workspaceId: string | null, inPage: boolean): Child[] {
   const t = text()
-  const warning = (message: string, danger = false) => h('p', { class: `warning${danger ? ' danger' : ''}` }, message)
   const wrong = problem(agent, account, login)
   const days = login ? daysLeft(login, Date.now()) : null
+  const isOut = !!login && (login.signedOut || days === -1)
+  const signIn = () => {
+    const name = login?.signedOut ? t.signIn : t.signInAgain
+    // A saved default login is renewed as that account, or its copy would stay old.
+    const input = { agent, account: login?.sameAs ?? account, workspaceId: workspaceId! }
+    return button(
+      { kind: 'link', label: `${name}, ${nameOf(agent, account)}, ${NAMES[agent]}`, off: !workspaceId || cannotOpen(agent, account) },
+      () => act(() => orca.plugin.request('renew', input)),
+      name
+    )
+  }
   return [
-    wrong ? warning(wrong, account !== PERSONAL) : '',
+    wrong ? notice(wrong, true, isOut ? signIn() : '') : '',
     account !== PERSONAL && ui.logins?.of[agent].installed === false ? installHelp(agent) : '',
-    login?.sameAs ? defaultIs(agent, login.sameAs) : '',
-    !wrong && days !== null ? warning(t.ends(relative(days, 'day'))) : '',
-    !wrong && login?.noUsage && isOld(login) ? warning(login.noUsage === 'expired' ? t.refreshLogin(NAMES[agent]) : t.noUsage) : ''
+    login?.sameAs ? defaultIs(agent, login.sameAs, inPage) : '',
+    !wrong && days !== null ? notice(t.ends(relative(days, 'day')), false, signIn()) : '',
+    !wrong && login?.noUsage && isOld(login) ? notice(login.noUsage === 'expired' ? t.refreshLogin(NAMES[agent]) : t.noUsage) : ''
   ]
 }
 

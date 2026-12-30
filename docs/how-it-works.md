@@ -41,6 +41,13 @@ Neither way touches the default login.
 - Claude: `cswap login`, which exists since `cswap` 1.4. Before, `bin/add-claude` does the same: `claude auth login` with a folder of its own in `CLAUDE_CONFIG_DIR`, then `cswap add` with the same folder, then it deletes the folder and its Keychain item. It never logs out, because that would revoke the login just saved.
 - Before 1.0, `cswap add` could store the default login under the new email, so the panel asks to update it instead.
 
+## Signing in again
+
+An account's card offers it when its login ends within a week, has ended or is missing. It opens a terminal.
+
+- A saved account: `cswap login <n>` or `xswap login <n>`. The first also renews the default login when that account is the one in use, so a saved default login is renewed this way too.
+- A default login that is not saved: `claude auth login` or `codex login`.
+
 ## Launch hook
 
 `agent.launch.before` changes the line just before Orca types it:

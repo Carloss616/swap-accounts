@@ -156,12 +156,33 @@ test('a default login that is not saved says how to see its usage', async () => 
 })
 
 test('a saved default login is only a warning when that account has folders', async () => {
-  const red = (page: Page) => page.all((node) => /danger/.test(String(node.props.class))).map(plain)
-  await using('personalSaved', (page) => {
-    assert.match(page.text, /42%.*Saved in cswap as Home\./)
+  const red = (page: Page) => page.all((node) => /\bbad\b/.test(String(node.props.class))).map(plain)
+  await using('personalSaved', async (page) => {
+    assert.match(page.text, /42%/)
+    assert.doesNotMatch(page.text, /Saved in cswap/)
     assert.deepEqual(red(page), [])
+    await page.press(/^Personal, Claude/)
+    assert.match(page.text, /Saved in cswap as Home\./)
   })
   await using('defaultIsWork', (page) => assert.deepEqual(red(page), ['This is Acme Labs now: its login is the default one.']))
+})
+
+test('a login that ends or is missing can be renewed from its card', async () => {
+  await using('warnings', async (page) => {
+    assert.match(page.text, /Login expires in \d days Sign in again/)
+    assert.match(page.text, /Not signed in\. Sign in /)
+    await page.press('Sign in again, Acme Labs, Claude')
+    await page.press('Sign in, Acme Labs, Codex')
+    assert.deepEqual(page.asked, [
+      ['renew', { agent: 'claude', account: '1', workspaceId: 'w1' }],
+      ['renew', { agent: 'codex', account: '1', workspaceId: 'w1' }]
+    ])
+  })
+  // The default login goes by its saved account, so both copies are renewed.
+  await using('personalEnds', async (page) => {
+    await page.press('Sign in again, Personal, Claude')
+    assert.deepEqual(page.asked, [['renew', { agent: 'claude', account: '1', workspaceId: 'w1' }]])
+  })
 })
 
 test('usage, money and warnings go with their account', async () => {
