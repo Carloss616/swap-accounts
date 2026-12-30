@@ -375,6 +375,7 @@ test('the status bar shows the account of the focused folder, and a command open
   await worker.emit('workspace.changed', { context })
   await worker.request('state', { ...now, refresh: false, workspaceId: 'w1' })
   assert.equal((host.callsOf('statusBar.update').at(-1) as { text: string }).text, 'WO · Work')
+  assert.equal(await worker.request('focused', null), 'w1')
   // Knowing the accounts names them, and an edit shows at once.
   await worker.request('logins', null)
   await worker.request('looks.set', { agent: 'codex', account: '1', change: { name: 'Acme', icon: 'star' } })
