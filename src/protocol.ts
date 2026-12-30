@@ -71,6 +71,8 @@ export interface State {
 declare module 'orca' {
   interface PluginRequests {
     /** `refresh` looks for sessions again instead of using the known ones. */
+    /** The workspace in view, also when Orca does not tell the panel its id. */
+    focused: { input: null; output: string | null }
     state: { input: { locale: string; workspaceId: string | null; refresh: boolean }; output: State }
     /** Can ask the providers, so it is slower than `state`. */
     logins: { input: null; output: Logins }
