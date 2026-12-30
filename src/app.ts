@@ -812,6 +812,11 @@ function resume(now: State): Child[] {
         const saved = savedOf(now, agent)
         const others = [...new Set([...(saved.length ? saved : [FIRST]), PERSONAL])].filter((account) => account !== next && holds(account))
         const go = (account: Account) => open(agent, account, session.workspaceId, session.sessionId)
+        const where = !heldBy?.length
+          ? heldBy && t.heldByNone
+          : !holds(next)
+            ? t.heldBy(heldBy.map((account) => nameOf(agent, account)).join(', '))
+            : !others.length && (ui.logins?.of[agent].saved ? t.heldByOne : t.heldBy)(nameOf(agent, next))
         return h(
           'li',
           { key: `${agent} ${session.sessionId}`, class: 'session' },
@@ -821,7 +826,7 @@ function resume(now: State): Child[] {
             { class: 'grow' },
             h('div', { class: 'cut' }, session.title),
             h('div', { class: 'muted small' }, `${nameOf(agent, last)} · ${NAMES[agent]} · ${ago(session.updatedAt)}`),
-            holds(next) ? '' : h('div', { class: 'muted small' }, t.heldBy(heldBy!.map((account) => nameOf(agent, account)).join(', '))),
+            where ? h('div', { class: 'muted small' }, where) : '',
             h(
               'div',
               { class: 'buttons' },

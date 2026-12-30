@@ -197,23 +197,44 @@ function hasOneMemory(settings: string): boolean {
   }
 }
 
-/** The accounts with each Claude session in a history of their own. A linked
- * one is the default login's, and cswap takes the link away at the next launch. */
-async function historiesOf(sessionIds: string[]): Promise<Map<string, Account[]>> {
+/** The folders, of these, that have the file of each session. A linked one of
+ * Claude is the default login's, and cswap takes the link away at the next launch. */
+async function foldersWith(sessionIds: string[], dirs: string, file: string): Promise<Map<string, string[]>> {
   const found = await shell(
-    `cd "$HOME" && for dir in .claude .claude-swap-backup/sessions/*; do
+    `cd "$HOME" && for dir in ${dirs}; do
   [ "$dir" != .claude ] && [ -L "$dir/projects" ] && continue
-  for id; do for file in "$dir"/projects/*/"$id".jsonl; do [ -e "$file" ] && echo "$id $dir"; done; done
+  for id; do for file in ${file}; do [ -e "$file" ] && echo "$id $dir"; done; done
 done; true`,
     ...sessionIds
   )
-  const holders = new Map<string, Account[]>()
+  const folders = new Map<string, string[]>()
   for (const line of found.split('\n')) {
     const [, id, dir] = /^(\S+) (.+)$/.exec(line) ?? []
-    const account = dir === '.claude' ? PERSONAL : /\/(\d+)-[^/]*$/.exec(dir ?? '')?.[1]
-    if (id && account) holders.set(id, [...new Set([...(holders.get(id) ?? []), account])])
+    if (id && dir) folders.set(id, [...(folders.get(id) ?? []), dir])
   }
-  return holders
+  return folders
+}
+
+/** The accounts with each session in a history that they read. */
+type Holders = (sessionId: string) => Account[]
+
+async function claudeHolders(sessionIds: string[]): Promise<Holders> {
+  const folders = await foldersWith(sessionIds, '.claude .claude-swap-backup/sessions/*', '"$dir"/projects/*/"$id".jsonl')
+  const accountOf = (dir: string) => (dir === '.claude' ? PERSONAL : /\/(\d+)-[^/]*$/.exec(dir)?.[1])
+  return (id) => [...new Set(folders.get(id)?.flatMap((dir) => accountOf(dir) ?? []))]
+}
+
+/** An account that shares reads the main folder, whatever its own still has. */
+async function codexHolders(sessionIds: string[]): Promise<Holders> {
+  const main = join(HOME, '.codex')
+  const rows = sessionIds.length ? rowsOf(await reply(CODEX_ACCOUNTS)) : null
+  const known = (rows ?? []).filter((row) => typeof row.shareHistory === 'boolean')
+  const reads: [Account, string][] = [[PERSONAL, main], ...known.map((row): [Account, string] => [String(row.number), row.shareHistory ? main : String(row.home)])]
+  const dirs = [...new Set(reads.map(([, dir]) => quote(dir)))].join(' ')
+  const file = '"$dir"/sessions/*/*/*/rollout-*-"$id".jsonl'
+  // Codex compresses old conversations and still opens them.
+  const folders = await foldersWith(sessionIds, dirs, `${file} ${file}.zst`)
+  return (id) => reads.flatMap(([account, dir]) => (folders.get(id)?.includes(dir) ? [account] : []))
 }
 
 async function agentProcesses(): Promise<AgentProcess[]> {
@@ -748,11 +769,13 @@ export default function activate(orca: OrcaWorkerApi): void {
       const used = last.get(`${agent} ${sessionId}`) ?? null
       recent.push({ sessionId, agent, title, workspaceId: id, updatedAt, last: used, heldBy: null, next: used ?? (await accountsFor(path))[agent] })
     }
-    const holders = await historiesOf(recent.flatMap(({ agent, sessionId }) => (agent === 'claude' ? [sessionId] : [])))
+    const idsOf = (agent: Agent) => recent.flatMap((session) => (session.agent === agent ? [session.sessionId] : []))
+    const [inClaude, inCodex] = await Promise.all([claudeHolders(idsOf('claude')), codexHolders(idsOf('codex'))])
     return recent.map((session) => {
-      const held = (session.agent === 'claude' && holders.get(session.sessionId)) || null
+      if (session.agent === 'codex') return { ...session, heldBy: inCodex(session.sessionId) }
+      const held = inClaude(session.sessionId)
       // Shared again, an account's own history joins only at its next launch.
-      return { ...session, heldBy: shared !== false && held?.includes(PERSONAL) ? null : held }
+      return { ...session, heldBy: !held.length || (shared !== false && held.includes(PERSONAL)) ? null : held }
     })
   })
 

@@ -512,6 +512,51 @@ echo "{\\"key\\":\\"$3\\",\\"value\\":$(cat ${root}/shared)}"`)
   }
 })
 
+test('offers a Codex session only to the accounts that read the history with its file', async () => {
+  machine([], [])
+  const xswap = readFileSync(join(root, 'bin/xswap'), 'utf8')
+  const main = join(root, '.codex')
+  const homeOf = (account: number) => join(root, 'codex homes', String(account))
+  const list = (rows: object[]) => program('xswap', `[ "$1" = list ] && echo '${JSON.stringify({ accounts: rows })}'`)
+  const row = (number: number, shareHistory?: boolean, home = homeOf(number)) => ({ number, home, shareHistory })
+  const save = (home: string, id: string, folder = 'sessions/2026/12/30', end = '') => {
+    mkdirSync(join(home, folder), { recursive: true })
+    writeFileSync(join(home, folder, `rollout-2026-12-30T06-00-00-${id}.jsonl${end}`), '')
+  }
+  save(main, 'shared')
+  save(main, 'packed', undefined, '.zst')
+  save(main, 'archived', 'archived_sessions')
+  save(main, 'copy', undefined, '.orca-legacy-copy.1')
+  save(homeOf(2), 'own')
+  // What an account that shares again set aside is not what it reads.
+  save(homeOf(1), 'aside', 'own-history-1/sessions/2026/12/30')
+  const ids = ['shared', 'packed', 'archived', 'own', 'aside', 'copy', 'gone']
+  const sessions = ids.map((sessionId) => ({
+    sessionId, agent: 'codex', title: sessionId, workspaceId: 'w1', hostId: 'local', branch: null,
+    createdAt: null, updatedAt: 1, messageCount: 1, totalTokens: 0, running: false
+  }))
+  const host = mockHost({ results: { 'workspace.list': workspaces, 'agent.listSessions': { sessions, truncated: false }, ...quiet } })
+  const worker = await mountWorker(await import('./worker'), { host })
+  const held = async () => Object.fromEntries((await worker.request('recent', { workspaceId: 'w1' })).map((s) => [s.sessionId, s.heldBy]))
+  const nowhere = { archived: [], aside: [], copy: [], gone: [] }
+  try {
+    // 3 is the default login too, so its home is the main one.
+    list([row(1, true), row(2, false), row(3, true, main)])
+    assert.deepEqual(await held(), { shared: ['personal', '1', '3'], packed: ['personal', '1', '3'], own: ['2'], ...nowhere })
+    list([row(1, false), row(2, false), row(3, true, main)])
+    assert.deepEqual(await held(), { shared: ['personal', '3'], packed: ['personal', '3'], own: ['2'], ...nowhere })
+    // It is not known what the saved accounts read.
+    for (const rows of [[], [row(1), row(2)]]) {
+      list(rows)
+      assert.deepEqual(await held(), { shared: ['personal'], packed: ['personal'], own: [], ...nowhere })
+    }
+  } finally {
+    writeFileSync(join(root, 'bin/xswap'), xswap)
+    rmSync(main, { recursive: true, force: true })
+    await worker.deactivate()
+  }
+})
+
 test('moves only the folders that belong to a saved account, and only while the histories are apart', async () => {
   machine([], [['claude', 'claude', '']])
   const cswap = readFileSync(join(root, 'bin/cswap'), 'utf8')

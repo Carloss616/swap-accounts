@@ -110,6 +110,8 @@ The button runs `xswap run <number> --no-share-history -- --version`, which need
 - It takes out the links in the account's home and remembers the choice. Earlier conversations stay in the main home (`~/.codex`), and new ones go to the account's own.
 - It refuses while Codex runs with that account, while the account is the main Codex login, and when the main `config.toml` sets `sqlite_home`. The button runs it with `XSWAP_STOP_CODEX=never`, so it never closes a session.
 - `xswap run <number> --share-history --merge-history` is the way back. It adds the account's conversations to the main home and sets its own folders aside as `own-history-<time>`. The page only explains it, because it mixes them again. `--share-history` alone is refused once the account has a history of its own.
+- For each past session, the worker looks for its file by name, without opening it: in `~/.codex/sessions`, which the default login and the accounts that share read, and in the home of each separate account. The panel offers only the accounts that read it. If the file is in neither, or `xswap` does not tell what an account reads, that account is not offered.
+- Orca lists only the sessions in `~/.codex`, and leaves out archived ones. So a separate account's own sessions do not show in Resume: open Codex with that account and use its `/resume`.
 
 ## Titles
 

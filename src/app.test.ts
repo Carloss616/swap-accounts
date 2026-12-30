@@ -537,6 +537,34 @@ test('a session goes on only where its conversation is', async () => {
   }, 'en', { recent: () => [{ ...recent[0]!, heldBy: ['personal'] }] })
 })
 
+test('says when no other account can go on with a session, and when none is known to', async () => {
+  const cases = [
+    [['1'], 'en', 'Only Acme Labs can resume it', 'Resume (Acme Labs)', 1],
+    [[], 'en', 'It is not known which account has this conversation', 'Resume (Acme Labs)', 0],
+    [['1'], 'es', 'Solo Acme Labs puede reanudarla', 'Reanudar (Acme Labs)', 1],
+    [[], 'es', 'No se sabe qué cuenta tiene esta conversación', 'Reanudar (Acme Labs)', 0]
+  ] as const
+  for (const [heldBy, locale, words, resume, opens] of cases) {
+    await using('work', async (page) => {
+      await page.press(/^(Resume with another account|Reanudar con otra cuenta)/)
+      assert.ok(page.text.includes(words), page.text)
+      assert.equal(page.buttons(/^(With|Con) /).length, 0)
+      await page.press(resume)
+      assert.equal(page.asked.length, opens)
+    }, locale, { recent: () => [{ ...recent[1]!, heldBy }] })
+  }
+  await using('work', async (page) => {
+    await page.press(/^Resume with another account/)
+    assert.equal(/can resume it|not known/.test(page.text), false)
+  })
+  // Without the list of accounts, nobody knows that it is the only one.
+  await using('noAnswer', async (page) => {
+    await page.press(/^Resume with another account/)
+    assert.match(page.text, /in the history of Acme Labs\./)
+    assert.equal(page.text.includes('Only'), false)
+  }, 'en', { recent: () => [{ ...recent[1]!, heldBy: ['1'] }] })
+})
+
 test('an empty answer never hides the workspace that is open, and Refresh finds it', async () => {
   const { state } = samples.work
   const answers = { state: ({ workspaceId }: { workspaceId: string | null }) => ({ ...structuredClone(state), workspace: workspaceId ? state.workspace : null }) }

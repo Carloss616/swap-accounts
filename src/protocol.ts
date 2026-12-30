@@ -22,7 +22,8 @@ export interface RecentSession {
   workspaceId: string
   updatedAt: number
   last: Account | null
-  /** The accounts whose history has it; null when any can go on with it. */
+  /** The accounts whose history has it, none when it is nowhere; null when any
+   * can go on with it. */
   heldBy: Account[] | null
   /** What "Resume" uses: the last account, else the folder's. */
   next: Account
