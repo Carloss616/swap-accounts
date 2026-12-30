@@ -93,6 +93,10 @@ export const samples = {
     state: { ...fresh, names: { claude: claude('Home'), codex: [] } },
     logins: { claude: of([login('1', 'ana@home.example', { usage: [span(42, 604_800)] })], { usage: [span(42, 604_800)], sameAs: '1' }), codex: of([]) }
   },
+  personalEnds: {
+    state: { ...fresh, names: { claude: claude('Home'), codex: [] } },
+    logins: { claude: of([login('1', 'ana@home.example')], { usage: [span(42, 604_800)], endsAt: soon, sameAs: '1' }), codex: of([]) }
+  },
   defaultIsWork: { state: { ...work, workspace: fresh.workspace }, logins: { ...one, claude: of([acme], { sameAs: '1' }) } },
   warnings: {
     state: { ...work, open: [...work.open, changed] },

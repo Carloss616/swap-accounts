@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "swap-accounts",
   "name": "Swap Accounts",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "license": "MIT",
   "description": "Opens and resumes Claude and Codex with the right account (cswap and xswap) and shows which one each session uses.",
   "icon": "images/icon.png",

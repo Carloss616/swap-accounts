@@ -930,6 +930,13 @@ export default function activate(orca: OrcaWorkerApi): void {
     return null
   })
 
+  orca.panels.handle('renew', async ({ agent, account, workspaceId }) => {
+    const { signIn } = textFor(await locale())
+    if (account !== PERSONAL) return runInTerminal(workspaceId, signIn, `${SWAP[agent]} login ${quote(account)}`)
+    // With this folder on PATH, bin/claude would sign in the folder's account.
+    return runInTerminal(workspaceId, signIn, `env SWAP_ACCOUNT=${PERSONAL} ${agent === 'claude' ? 'claude auth login' : 'codex login'}`)
+  })
+
   orca.panels.handle('add', async ({ agent, workspaceId }) => {
     const { add } = textFor(await locale())
     if (agent === 'codex') return runInTerminal(workspaceId, add, 'xswap add --login')
