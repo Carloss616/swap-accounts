@@ -30,7 +30,8 @@ Orca's storage for the plugin keeps the rest: the names, badges and colours, the
 - Claude and Codex accounts are paired by email each time the logins are read. Only the pair of numbers is kept, never the email. While Claude is off or `cswap` does not answer, a Codex account keeps its last pair by its key.
 - The choice of a pair is kept in its Claude account. Separating it copies the choice to the Codex account.
 - `cswap` and `xswap` aliases are the first default for a name. The plugin never writes them.
-- A default login that is also a saved account shows once, as the saved one: opening that one is safe if the default login changes later. In a folder that uses the default login it shows as Personal, with a warning.
+- A default login that is also a saved account shows once, as the saved one: opening that one is safe if the default login changes later. In a folder that uses the default login it shows as Personal, with a warning if that saved account has folders of its own.
+- `cswap` only tells the usage of saved accounts. For a default login that is not one, Personal says to run `cswap add`.
 
 ## Adding an account
 

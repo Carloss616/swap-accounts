@@ -141,6 +141,29 @@ test('a default login that is also saved shows once, as the saved account', asyn
   })
 })
 
+test('a default login that is not saved says how to see its usage', async () => {
+  const hint = /To see its usage, save this login in cswap\./
+  await using('noAccounts', async (page) => {
+    assert.match(page.text, hint)
+    assert.equal(page.text.includes('cswap add'), false)
+    await page.press(/^Personal, Claude/)
+    assert.match(page.text, /save this login in cswap\. cswap add/)
+    await page.press('Copy command')
+    assert.deepEqual(page.asked, [['copy', { agent: 'claude', what: 'save' }]])
+  })
+  await using('personalSaved', (page) => assert.doesNotMatch(page.text, hint))
+  await using('notInstalled', (page) => assert.doesNotMatch(page.text, hint))
+})
+
+test('a saved default login is only a warning when that account has folders', async () => {
+  const red = (page: Page) => page.all((node) => /danger/.test(String(node.props.class))).map(plain)
+  await using('personalSaved', (page) => {
+    assert.match(page.text, /42%.*Saved in cswap as Home\./)
+    assert.deepEqual(red(page), [])
+  })
+  await using('defaultIsWork', (page) => assert.deepEqual(red(page), ['This is Acme Labs now: its login is the default one.']))
+})
+
 test('usage, money and warnings go with their account', async () => {
   await using('threeAccounts', (page) => {
     assert.match(page.text, /62% used 5 hours .*34% used 7 days/)

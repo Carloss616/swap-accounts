@@ -440,6 +440,7 @@ test('copies a command to install a tool or to set up the chats, and opens no te
     ['claude', 'install', /^(uv tool|pipx) install claude-swap$/],
     ['codex', 'install', /^(brew tap maddada|curl -fsSL https:)/],
     ['codex', 'upgrade', /^xswap upgrade$/],
+    ['claude', 'save', /^cswap add$/],
     ['codex', 'chats', /\/swap-accounts\/bin\/codex'?$/]
   ] as const) {
     await worker.request('copy', { agent, what })

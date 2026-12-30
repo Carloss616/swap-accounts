@@ -16,7 +16,7 @@ import {
   type Icon,
   type Look
 } from './identity'
-import { XSWAP_SEPARATES, XSWAP_UPGRADE } from './install'
+import { CSWAP_SAVE, XSWAP_SEPARATES, XSWAP_UPGRADE } from './install'
 import { daysLeft, OLD_USAGE, type Login, type Logins, type Usage } from './logins'
 import { markTitle, PRESETS, type Marks, type Style, type Who } from './marks'
 import type { Conversations, Copied, LeftFolder, OpenSession, RecentSession, State } from './protocol'
@@ -511,6 +511,7 @@ function card(agent: Agent, account: Account, workspaceId: string | null, inPage
     ...(login?.usage ?? []).map((usage, _n, all) => usageBar(usage, t.usageOf(`${look.name}, ${NAMES[agent]}`), all.length === 1)),
     login?.at && isOld(login) ? muted(ago(login.at)) : '',
     ...warnings(agent, account, login),
+    saveHelp(agent, account, login, inPage),
     button(
       {
         kind: inPage ? 'outline' : 'solid',
@@ -597,6 +598,23 @@ function problem(agent: Agent, account: Account, login: Login | undefined): stri
   return login && daysLeft(login, Date.now()) === -1 ? t.ended : null
 }
 
+/** The default login is a saved account. Only one that has folders of its own is
+ * a likely mistake: the others may be saved just to see their usage. */
+function defaultIs(agent: Agent, account: Account): Child {
+  const t = text()
+  const name = nameOf(agent, account)
+  const hasFolders = ui.state?.folders.some((folder) => folder[agent] === account)
+  return hasFolders ? h('p', { class: 'warning danger' }, t.sameAs(name)) : muted(t.savedAs(SWAP[agent], name))
+}
+
+/** cswap only tells the usage of the accounts it has saved. */
+function saveHelp(agent: Agent, account: Account, login: Login | undefined, inPage: boolean): Child {
+  const isUnsaved = agent === 'claude' && account === PERSONAL && !!ui.logins?.of.claude.saved && !!login?.email && !login.sameAs
+  if (!isUnsaved) return ''
+  const help = muted(text().saveForUsage(SWAP[agent]))
+  return inPage ? h('div', { class: 'help' }, help, copyable(agent, 'save', CSWAP_SAVE)) : help
+}
+
 function warnings(agent: Agent, account: Account, login: Login | undefined): Child[] {
   const t = text()
   const warning = (message: string, danger = false) => h('p', { class: `warning${danger ? ' danger' : ''}` }, message)
@@ -605,7 +623,7 @@ function warnings(agent: Agent, account: Account, login: Login | undefined): Chi
   return [
     wrong ? warning(wrong, account !== PERSONAL) : '',
     account !== PERSONAL && ui.logins?.of[agent].installed === false ? installHelp(agent) : '',
-    login?.sameAs ? warning(t.sameAs(nameOf(agent, login.sameAs)), true) : '',
+    login?.sameAs ? defaultIs(agent, login.sameAs) : '',
     !wrong && days !== null ? warning(t.ends(relative(days, 'day'))) : '',
     !wrong && login?.noUsage && isOld(login) ? warning(login.noUsage === 'expired' ? t.refreshLogin(NAMES[agent]) : t.noUsage) : ''
   ]

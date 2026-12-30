@@ -31,7 +31,7 @@ import {
 } from './accounts'
 import { isLinked, leftFolders, moveFolder, profileOf, runningClaude, type Running } from './history'
 import { badgeText, choose, lookOf, namesFrom, withColors, type Look, type Looks, type Named, type Names } from './identity'
-import { installHelp, INSTALLERS, XSWAP_UPGRADE } from './install'
+import { CSWAP_SAVE, installHelp, INSTALLERS, XSWAP_UPGRADE } from './install'
 import { parseCommand, picksAccount, quote, resumedIn, shortLine, withResume, type Resume } from './launch'
 import { claudeLogins, codexLogins, NOT_ASKED, NOT_INSTALLED, type AgentLogins, type Logins, type Row } from './logins'
 import { DEFAULT_MARKS, FIRST_MARKS, markTitle, nextStep, type Applied, type Marks } from './marks'
@@ -924,7 +924,9 @@ export default function activate(orca: OrcaWorkerApi): void {
   }
 
   orca.panels.handle('copy', async ({ agent, what }) => {
-    await shell('printf %s "$1" | pbcopy', what === 'install' ? (await helpFor(agent)).command : what === 'upgrade' ? XSWAP_UPGRADE : chatCommand(agent))
+    const fixed = { upgrade: XSWAP_UPGRADE, save: CSWAP_SAVE }
+    const command = what === 'install' ? (await helpFor(agent)).command : what === 'chats' ? chatCommand(agent) : fixed[what]
+    await shell('printf %s "$1" | pbcopy', command)
     return null
   })
 
