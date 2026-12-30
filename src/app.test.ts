@@ -9,7 +9,7 @@ const words = (child: Child): string => (typeof child === 'string' ? child : chi
 const plain = (child: Child) => words(child).replace(/\s+/g, ' ').trim()
 
 /** The page over a sample, as the worker and a person would use it. */
-async function using(name: keyof typeof samples, body: (page: Page) => Promise<void> | void, locale = 'en', answers: Record<string, (input: never) => unknown> = {}, context?: () => Promise<{ workspaceId: string } | null>) {
+async function using(name: keyof typeof samples, body: (page: Page) => Promise<void> | void, locale = 'en', answers: Record<string, (input: never) => unknown> = {}, context?: () => Promise<{ workspaceId?: string } | null>) {
   const { state, logins } = samples[name]
   const asked: Request[] = []
   const focused: string[][] = []
@@ -58,7 +58,7 @@ class Page {
     readonly timers: (() => void)[],
     readonly opened: string[],
     readonly changed: () => void,
-    readonly move: (workspaceId: string) => void
+    readonly move: (workspaceId?: string) => void
   ) {}
   all(test: (node: Drawn) => boolean): Drawn[] {
     const found: Drawn[] = []
@@ -509,4 +509,30 @@ test('an empty answer never hides the workspace that is open, and Refresh finds 
     await page.press('Refresh')
     assert.match(page.text, /This folder/)
   }, 'en', answers, async () => focused)
+})
+
+test('a project that is not a Git repository shows too, and so does the next one', async () => {
+  const { state } = samples.work
+  const asked: unknown[] = []
+  let focused = 'maybe'
+  let slow: Promise<void> | null = null
+  await using('work', async (page) => {
+    assert.match(page.text, /This folder/)
+    assert.equal(asked.at(-1), 'maybe')
+    focused = 'homemade'
+    page.move()
+    await settled()
+    assert.equal(asked.at(-1), 'homemade')
+    // Its answer comes after the person went on to a repository.
+    let answer = () => {}
+    slow = new Promise((done) => (answer = done))
+    page.move()
+    page.move('w1')
+    answer()
+    await settled()
+    assert.equal(asked.at(-1), 'w1')
+  }, 'en', {
+    state: ({ workspaceId }: { workspaceId: string | null }) => (asked.push(workspaceId), { ...structuredClone(state), workspace: workspaceId ? state.workspace : null }),
+    focused: async () => (await slow, focused)
+  }, async () => ({}))
 })

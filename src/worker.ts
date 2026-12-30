@@ -726,6 +726,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
   })
 
+  orca.panels.handle('focused', async () => (await orca.host.call('workspace.readContext'))?.workspaceId ?? null)
+
   orca.panels.handle('logins', async () => allLogins(await hidden()))
 
   orca.panels.handle('recent', async ({ workspaceId }) => {

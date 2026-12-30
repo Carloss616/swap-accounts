@@ -127,6 +127,11 @@ async function act(action: () => Promise<unknown>): Promise<void> {
 /** For edits already on screen: they are kept one after another. */
 const send = (request: Promise<unknown>) => void request.catch(fail)
 
+/** Orca leaves out the id for a project that is not a Git repository, but only
+ * to panels: the worker still gets it. */
+const idOf = async (context: { workspaceId?: string } | null) =>
+  context && (context.workspaceId ?? (await orca.plugin.request('focused', null)))
+
 /** `paint` draws again and moves the focus; returns how to stop. */
 export function connect(paint: typeof redraw): () => void {
   ui = fresh()
@@ -152,21 +157,23 @@ export function connect(paint: typeof redraw): () => void {
     update()
     if (ui.view.page === 'conversations') void loadConversations().catch(() => null)
   })
-  let told = false
-  orca.on('workspace.changed', ({ context }) => {
-    told = true
-    const id = context?.workspaceId ?? null
-    if (id === ui.workspaceId) return
+  let told = 0
+  const follow = async (context: { workspaceId?: string } | null) => {
+    const mine = ++told
+    const id = await idOf(context)
+    if (mine !== told || id === ui.workspaceId) return
     Object.assign(ui, { workspaceId: id, recent: null })
     if (ui.view.page === 'resume') void act(loadRecent)
     update()
-  })
+  }
+  orca.on('workspace.changed', ({ context }) => void follow(context).catch(fail))
   redraw()
   void orca.host
     .call('workspace.readContext')
-    .then((context) => {
+    .then(idOf)
+    .then((id) => {
       // The event is newer: an answer that comes after it would undo it.
-      if (!told) ui.workspaceId = context?.workspaceId ?? null
+      if (!told) ui.workspaceId = id
     })
     .then(update, fail)
   return () => timers.forEach(clearInterval)
@@ -174,7 +181,7 @@ export function connect(paint: typeof redraw): () => void {
 
 const refresh = () =>
   act(async () => {
-    const id = (await orca.host.call('workspace.readContext'))?.workspaceId
+    const id = await idOf(await orca.host.call('workspace.readContext'))
     if (id && id !== ui.workspaceId) Object.assign(ui, { workspaceId: id, recent: null })
     await load(true)
     await loadLogins()
