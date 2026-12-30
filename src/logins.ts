@@ -38,6 +38,8 @@ export interface AgentLogins {
   installed: boolean
   /** How to get the tool, while it is missing. */
   help?: InstallHelp
+  /** Only of xswap; null when it did not tell. */
+  version?: string | null
   /** The saved accounts, null when the swap tool did not answer. */
   saved: Login[] | null
   personal: Login

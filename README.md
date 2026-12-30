@@ -37,7 +37,7 @@ To update, run `orca plugin update carloss616.swap-accounts`.
 - **Add account:** opens a terminal where you sign in. Your default login does not change.
 - **Resume with another account:** past sessions of this workspace. A session that was a chat continues as a copy, in a terminal.
 - **CLIs you use:** in Settings, turn off Claude or Codex and the panel and the status bar leave it out. New sessions of it still follow the folder.
-- **Conversations:** the panel says whether your accounts share their conversations, for each CLI, and its page says what that means. `cswap` joins those of every saved Claude account with the default login's unless told otherwise: turn it off there for work that must stay apart. A session then resumes only with the account that has it. For Codex it is only shown, because `xswap` has no option to turn it off.
+- **Conversations:** the panel says whether your accounts share their conversations, for each CLI, and its page says what that means. `cswap` joins those of every saved Claude account with the default login's unless told otherwise: turn it off there for work that must stay apart. A session then resumes only with the account that has it. For Codex, its page separates one account at a time; that needs `xswap` 0.3.9 or newer.
 - **Moving what was shared:** once Claude's are apart, that page lists the folders still with the default login that belong to a saved account, and moves them there with their memory. It never joins or replaces a folder, and leaves one with an open session where it is.
 - **Command palette:** Claude or Codex, Work or Personal.
 - **Orca's own buttons:** new terminals follow the folder without any setting.

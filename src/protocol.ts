@@ -68,6 +68,8 @@ export interface State {
   sharesHistory: boolean | null
 }
 
+export type Copied = 'install' | 'upgrade' | 'chats'
+
 declare module 'orca' {
   interface PluginRequests {
     /** `refresh` looks for sessions again instead of using the known ones. */
@@ -92,10 +94,12 @@ declare module 'orca' {
     'conversations.move': { input: { account: Account; folders: string[] }; output: null }
     /** Changes cswap's own setting, so it holds outside Orca too. */
     'history.share': { input: { shared: boolean }; output: null }
+    /** Codex only: the account keeps its new conversations to itself. */
+    'history.separate': { input: { account: Account }; output: null }
     /** Opens a terminal where the person signs in. */
     add: { input: { agent: Agent; workspaceId: string }; output: null }
-    /** Copies what installs the swap tool, or what Orca's Command field takes. */
-    copy: { input: { agent: Agent; what: 'install' | 'chats' }; output: null }
+    /** Copies what installs or upgrades the swap tool, or what Orca's Command field takes. */
+    copy: { input: { agent: Agent; what: Copied }; output: null }
   }
   interface PluginPanelEvents {
     changed: null

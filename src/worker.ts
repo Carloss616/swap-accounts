@@ -31,7 +31,7 @@ import {
 } from './accounts'
 import { isLinked, leftFolders, moveFolder, profileOf, runningClaude, type Running } from './history'
 import { badgeText, choose, lookOf, namesFrom, withColors, type Look, type Looks, type Named, type Names } from './identity'
-import { installHelp, INSTALLERS } from './install'
+import { installHelp, INSTALLERS, XSWAP_UPGRADE } from './install'
 import { parseCommand, picksAccount, quote, resumedIn, shortLine, withResume, type Resume } from './launch'
 import { claudeLogins, codexLogins, NOT_ASKED, NOT_INSTALLED, type AgentLogins, type Logins, type Row } from './logins'
 import { DEFAULT_MARKS, FIRST_MARKS, markTitle, nextStep, type Applied, type Marks } from './marks'
@@ -618,9 +618,10 @@ export default function activate(orca: OrcaWorkerApi): void {
       const saved = found.saved?.map(async (login) => ({ ...login, shares: login.email ? await isLinked(HOME, profileOf(HOME, login.account, login.email)) : null }))
       return { ...found, saved: saved ? await Promise.all(saved) : null }
     }
-    const saved = rowsOf(await reply(CODEX_ACCOUNTS))
+    const [version, list] = await Promise.all([shell('exec xswap --version').catch(() => ''), reply(CODEX_ACCOUNTS)])
+    const saved = rowsOf(list)
     const used = await Promise.all(['', ...(saved ?? []).map((row) => String(Number(row.number)))].map(codexUsage))
-    return codexLogins(saved, used.flat(), Date.now())
+    return { ...codexLogins(saved, used.flat(), Date.now()), version: /\d+(\.\d+)+/.exec(version)?.[0] ?? null }
   }
 
   /** In turn, or an edit and a new account would lose one of the two. */
@@ -874,6 +875,25 @@ export default function activate(orca: OrcaWorkerApi): void {
     return null
   })
 
+  orca.panels.handle('history.separate', async ({ account }) => {
+    const number = Number(account)
+    try {
+      // xswap separates before it starts Codex, which then only tells its version.
+      await shell(`exec env XSWAP_STOP_CODEX=never xswap run ${number} --no-share-history -- --version`)
+    } catch (error) {
+      const row = rowsOf(await reply(CODEX_ACCOUNTS))?.find((it) => it.number === number)
+      if (row?.shareHistory === false) return null
+      const said = String((error as { stderr?: string }).stderr ?? '')
+      const { text, look } = await looksNow()
+      const { name } = look('codex', account)
+      if (/Codex is running|is busy/.test(said)) throw new Error(text.separateBusy(name))
+      if (/main Codex login/.test(said)) throw new Error(text.separateDefault(name))
+      if (/sets sqlite_home/.test(said)) throw new Error(text.separateDatabase)
+      throw new Error(text.separateRefused(name, /(?:xswap|error): (.*)/.exec(said)?.[1] ?? String(error)))
+    }
+    return null
+  })
+
   async function runInTerminal(workspaceId: string, title: string, command: string): Promise<null> {
     const { terminalId } = await orca.host.call('terminal.create', { workspaceId, title, command })
     await orca.host.call('terminal.focus', { terminalId }).catch(() => null)
@@ -881,7 +901,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   }
 
   orca.panels.handle('copy', async ({ agent, what }) => {
-    await shell('printf %s "$1" | pbcopy', what === 'install' ? (await helpFor(agent)).command : chatCommand(agent))
+    await shell('printf %s "$1" | pbcopy', what === 'install' ? (await helpFor(agent)).command : what === 'upgrade' ? XSWAP_UPGRADE : chatCommand(agent))
     return null
   })
 

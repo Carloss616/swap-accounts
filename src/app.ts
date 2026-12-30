@@ -16,9 +16,10 @@ import {
   type Icon,
   type Look
 } from './identity'
+import { XSWAP_SEPARATES, XSWAP_UPGRADE } from './install'
 import { daysLeft, OLD_USAGE, type Login, type Logins, type Usage } from './logins'
 import { markTitle, PRESETS, type Marks, type Style, type Who } from './marks'
-import type { Conversations, LeftFolder, OpenSession, RecentSession, State } from './protocol'
+import type { Conversations, Copied, LeftFolder, OpenSession, RecentSession, State } from './protocol'
 import { textFor } from './text'
 
 const NAMES = { claude: 'Claude', codex: 'Codex' } as const
@@ -611,7 +612,7 @@ function warnings(agent: Agent, account: Account, login: Login | undefined): Chi
 }
 
 /** A command to paste, whole, with its copy button. */
-function copyable(agent: Agent, what: 'install' | 'chats', command: string, ...beside: Child[]): Child {
+function copyable(agent: Agent, what: Copied, command: string, ...beside: Child[]): Child {
   const t = text()
   const copied = ui.copied === command
   const copy = () => {
@@ -926,7 +927,7 @@ function conversationsPage(now: State, agent: Agent): Child[] {
       agent === 'codex' ? '' : meaning('book', t.memory, ui.conversations?.oneMemory ? t.oneMemory : isApart ? t.memoryApart : t.memoryShared),
       meaning('again', t.resuming, isApart ? t.resumingApart : t.resumingShared)
     ),
-    ...(agent === 'claude' ? claudeSharing(now, isApart) : [muted(t.codexSharing)])
+    ...(agent === 'claude' ? claudeSharing(now, isApart) : codexSharing(accounts))
   ]
 }
 
@@ -949,6 +950,39 @@ function claudeSharing(now: State, isApart: boolean): Child[] {
     ...(isApart ? [] : open.map(([account, count]) => h('p', { key: `open ${account}`, class: 'warning' }, t.openNow(nameOf('claude', account), count!)))),
     ...[...new Set(left.map(({ account }) => account))].map((account) => leftOf(account, left.filter((folder) => folder.account === account))),
     muted(t.alwaysShared)
+  ]
+}
+
+const SHARE_AGAIN = 'xswap run N --share-history --merge-history'
+function codexSharing(sharing: Account[]): Child[] {
+  const t = text()
+  const { version, personal } = ui.logins!.of.codex
+  const section = (...inside: Child[]) => (sharing.length ? h('section', { key: 'separate' }, h('h3', {}, t.separating), ...inside) : '')
+  const start = muted(t.startSeparate)
+  if (!version) return [start]
+  if (version.localeCompare(XSWAP_SEPARATES, 'en', { numeric: true }) < 0)
+    return [section(h('p', {}, t.separateNeeds(XSWAP_SEPARATES, version)), copyable('codex', 'upgrade', XSWAP_UPGRADE)), start]
+  const separate = (account: Account) =>
+    act(async () => {
+      try {
+        await orca.plugin.request('history.separate', { account }, { timeoutMs: 60_000 })
+      } finally {
+        ui.recent = null
+        await loadConversations()
+      }
+    })
+  return [
+    muted(t.sharedBefore(nameOf('codex', PERSONAL))),
+    section(
+      muted(t.separateHelp),
+      ...sharing.map((account) =>
+        account === personal.sameAs
+          ? muted(t.separateDefault(nameOf('codex', account)))
+          : button({ key: account, off: ui.busy }, () => separate(account), t.separate(nameOf('codex', account)))
+      )
+    ),
+    h('div', { key: 'again', class: 'copyable' }, muted(t.shareAgain), h('code', {}, SHARE_AGAIN)),
+    start
   ]
 }
 

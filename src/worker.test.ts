@@ -439,6 +439,7 @@ test('copies a command to install a tool or to set up the chats, and opens no te
   for (const [agent, what, command] of [
     ['claude', 'install', /^(uv tool|pipx) install claude-swap$/],
     ['codex', 'install', /^(brew tap maddada|curl -fsSL https:)/],
+    ['codex', 'upgrade', /^xswap upgrade$/],
     ['codex', 'chats', /\/swap-accounts\/bin\/codex'?$/]
   ] as const) {
     await worker.request('copy', { agent, what })
@@ -566,6 +567,43 @@ echo "{\\"value\\":$(cat ${root}/shared)}"`)
   } finally {
     writeFileSync(join(root, 'bin/cswap'), cswap)
     setState('folders', folders ?? '')
+    await worker.deactivate()
+  }
+})
+
+test('separates a Codex account without leaving Codex open, and says in plain words why it could not', async () => {
+  machine([], [])
+  const xswap = readFileSync(join(root, 'bin/xswap'), 'utf8')
+  const log = join(root, 'separate.log')
+  /** The words of the real xswap 0.3.9; it may change the account and still fail. */
+  const answer = (said: string, shares = true) =>
+    program('xswap', `case $1 in --version) echo 'xswap 0.3.9'; exit ;; run) ;; *) echo '${JSON.stringify({ accounts: [{ ...saved, shareHistory: shares }] })}'; exit ;; esac
+echo "$XSWAP_STOP_CODEX $*" >>${log}
+[ -z "${said}" ] || { echo "xswap: ${said}" >&2; exit 1; }`)
+  const host = mockHost({ results: { 'workspace.list': workspaces, 'agent.listSessions': { sessions: [], truncated: false }, ...quiet } })
+  const worker = await mountWorker(await import('./worker'), { host })
+  const separate = () => worker.request('history.separate', { account: '1' })
+  try {
+    answer('')
+    const { codex } = await worker.request('logins')
+    assert.deepEqual([codex.version, codex.saved?.[0]?.shares], ['0.3.9', true])
+    await separate()
+    assert.equal(readFileSync(log, 'utf8'), 'never run 1 --no-share-history -- --version\n')
+    for (const [said, plain] of [
+      ['Codex is running (PID 7) and is using an account this command changes. Close those Codex sessions, or rerun with --stop-codex to end them', /in use\. Close its Codex sessions/],
+      ['account or registry is busy; finish its current operation and try again: Resource temporarily unavailable (os error 35)', /in use\. Close its Codex sessions/],
+      ['account 1 is the main Codex login, so its conversations are in the main home; xswap switch to another account first, then run --no-share-history', /is Codex's default login/],
+      ["the main config.toml sets sqlite_home, which every account uses; remove it before keeping an account's history apart", /Remove that line/],
+      ['could not find the official Codex CLI on PATH', /did not separate .+: could not find the official Codex CLI on PATH$/]
+    ] as const) {
+      answer(said)
+      await assert.rejects(separate(), plain)
+    }
+    // Separated, and only Codex failed after it.
+    answer('codex broke', false)
+    await separate()
+  } finally {
+    writeFileSync(join(root, 'bin/xswap'), xswap)
     await worker.deactivate()
   }
 })

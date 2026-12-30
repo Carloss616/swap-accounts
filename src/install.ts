@@ -8,6 +8,9 @@ export interface InstallHelp {
 }
 
 const XSWAP = 'https://github.com/maddada/codex-swap'
+export const XSWAP_UPGRADE = 'xswap upgrade'
+/** The first one with `run --no-share-history`. */
+export const XSWAP_SEPARATES = '0.3.9'
 /** What decides the command, looked for on this computer. */
 export const INSTALLERS = ['brew', 'uv', 'pipx'] as const
 

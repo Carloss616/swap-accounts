@@ -470,15 +470,61 @@ test('moves the folders that can, and says what to do with the others', async ()
   })
 })
 
-test("Codex's page explains, and has nothing to press", async () => {
+/** Codex's page; `sameAs` is the saved account that is the default login too. */
+const codexPage = (shares: boolean[], version: string | null, sameAs: string | null = null) => () => {
+  const logins = sharing([null], shares)
+  return { ...logins, codex: { ...logins.codex, version, personal: { ...logins.codex.personal, sameAs } } }
+}
+
+test("Codex's page separates the accounts that share, except the default login", async () => {
+  let shares = [true, false, true]
+  let refusal: string | null = 'Nothing changed: Initech is in use.'
   await using('threeAccounts', async (page) => {
     await page.press(/^Codex, /)
     assert.match(page.text, /Shared: Acme Labs and Initech/)
     assert.match(page.text, /with Acme Labs, Initech, and Personal is kept together.*The other accounts keep their own/)
-    assert.match(page.text, /start separate.*has no option to turn that off/)
+    assert.match(page.text, /stays in Personal.*Acme Labs is Codex's default login.*mixes its conversations.*xswap run N --share-history --merge-history/)
     assert.equal(page.text.includes('Project memory'), false)
-    assert.equal(page.all((node) => node.tag === 'button').length, 1)
-  }, 'en', { logins: () => sharing([null], [true, false, true]) })
+    assert.deepEqual(page.buttons(/^Separate /).map(plain), ['Separate Initech'])
+    await page.press('Separate Initech')
+    assert.deepEqual(page.asked, [['history.separate', { account: '3' }]])
+    assert.match(page.text, /Nothing changed: Initech is in use/)
+    refusal = null
+    await page.press('Separate Initech')
+    assert.equal(page.text.includes('Nothing changed'), false)
+    assert.match(page.text, /Shared: Acme Labs What/)
+    assert.equal(page.buttons(/^Separate /).length, 0)
+  }, 'en', {
+    logins: () => codexPage(shares, '0.3.10', '1')(),
+    'history.separate': () => {
+      if (refusal) throw new Error(refusal)
+      shares = [true, false, false]
+    }
+  })
+})
+
+test('an xswap that cannot separate accounts gets its upgrade instead', async () => {
+  await using('threeAccounts', async (page) => {
+    await page.press(/^Codex, /)
+    assert.equal(page.buttons(/^Separate /).length, 0)
+    assert.match(page.text, /needs xswap 0\.3\.9 or newer, and this computer has 0\.3\.8\. .*xswap upgrade/)
+    assert.equal(page.text.includes('--merge-history'), false)
+    await page.press('Copy command')
+    assert.deepEqual(page.asked, [['copy', { agent: 'codex', what: 'upgrade' }]])
+    assert.equal(page.said, 'Copied')
+  }, 'en', { logins: codexPage([true, true, true], '0.3.8') })
+  await using('threeAccounts', async (page) => {
+    await page.press(/^Codex, /)
+    assert.match(page.text, /Separate for each account.*stays in Personal.*--merge-history/)
+    assert.equal(page.text.includes('Separate an account'), false)
+  }, 'en', { logins: codexPage([false, false, false], '0.3.9') })
+  for (const [version, buttons] of [['0.3.9', 3], [null, 0]] as const) {
+    await using('threeAccounts', async (page) => {
+      await page.press(/^Codex, /)
+      assert.equal(page.buttons(/^Separate /).length, buttons)
+      assert.equal(page.text.includes('xswap upgrade'), false)
+    }, 'en', { logins: codexPage([true, true, true], version) })
+  }
 })
 
 test('a session goes on only where its conversation is', async () => {
